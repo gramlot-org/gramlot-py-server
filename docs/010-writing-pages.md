@@ -214,3 +214,33 @@ For `checkBoxText(method=...)`, the application endpoint returns the complete
 `{rows, identifier, caption}` response. There is no search or paging in this
 component. Use bounded option sets, rather than loading an unrestricted large
 table. Missing selected codes remain in Data when the option list changes.
+
+
+<a id="gp-010-050"></a>
+## 050 · PageStore code, threads and the startup task
+
+Block ID: **GP-010-050**.
+
+PageStore controllers, formulas and binder changes are synchronous. Each adapter
+runs them one at a time: Uvicorn on worker threads (`asyncio.to_thread`) under
+one lock shared by every socket, Kajenn on its thread pool inside a registered
+operation that releases synchronous databases. A controller must not depend on
+running on the event loop.
+
+`async def on_startup(self)` is the page's task on the server event loop. It
+starts once the recipe is active and is cancelled when the page closes. It writes
+Data with `await self.run_sync(function, *args, **kwargs)`, which runs `function`
+on the same path and lock as the controllers, so the write never runs beside a
+controller and reaches the binders like any change:
+
+```python
+async def on_startup(self):
+    while True:
+        await asyncio.sleep(1)
+        await self.run_sync(self.data.set_item, "feed.tick", time.time())
+```
+
+If the task raises, the server logs the traceback and closes the page; the
+browser channel fails. Uvicorn and Kajenn run the task. Flask and Django run
+each request in its own event loop: they refuse to open a page whose PageStore
+defines `on_startup` and keep serving PageStores without it.

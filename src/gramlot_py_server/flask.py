@@ -9,8 +9,18 @@ from pathlib import Path
 from flask import Blueprint, Flask, Response, request
 
 from gramlot_py_server import base
+from gramlot_py_server.collection_resources import _CollectionFileServer
 from gramlot_py_server.gallery import add_gallery
 from gramlot_py_server.scaffold import add_new
+
+
+class _FlaskFileServer(_CollectionFileServer):
+    """Each request runs in its own event loop: a PageStore with ``on_startup`` is refused."""
+
+    def resolve_page_store(self, page_class):
+        store_class = super().resolve_page_store(page_class)
+        base.require_lasting_loop(store_class, "Flask")
+        return store_class
 
 
 class Pages(base.Adapter):
@@ -23,8 +33,11 @@ class Pages(base.Adapter):
 
     WSGI has no shutdown signal: the registered pages are forgotten when the
     interpreter exits or the ``Pages`` is collected (``close_at_exit``).
+    Each request runs in its own event loop, so a PageStore with ``on_startup`` is refused.
     The HTTP rules, the same in every adapter, are those of ``gramlot_py_server.base``.
     """
+
+    server_class = _FlaskFileServer
 
     def __init__(self, pages: str | Path, **options) -> None:
         super().__init__(pages, **options)

@@ -386,6 +386,12 @@ nested iframe/popup routing, publication metadata and recursive closure. Stores
 remain process-local and are closed when their primary connection is lost;
 this integration does not add persistence or reconnect/replay.
 
+A PageStore's `on_startup` task runs on the Kajenn event loop. Its
+`run_sync(function, ...)` enters the same registered operation as the store
+channel (one at a time with every channel operation) and runs `function` on
+Kajenn's pool through `run_sync`, releasing synchronous databases afterwards, as
+for controllers. A failure of the task closes the page (GP-010 §050).
+
 
 <a id="gp-505-040"></a>
 

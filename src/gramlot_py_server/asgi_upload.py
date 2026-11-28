@@ -1,0 +1,98 @@
+# Copyright 2026 Softwell S.r.l. - SPDX-License-Identifier: Apache-2.0
+"""Streaming file transfers for the ASGI adapters."""
+
+import asyncio
+import logging
+
+from genro_tytx import to_tytx
+from gramlot.server.upload import _UploadRegistry
+
+from gramlot_py_server import base
+
+
+logger = logging.getLogger(__name__)
+_SWEEP_INTERVAL = 30
+
+
+class _AsgiUploadAdapter(base.Adapter):
+    """Own the upload registry and consume the ASGI binary channel for a host."""
+
+    def _init_uploads(self):
+        self.gramlot_server._uploads = _UploadRegistry()
+        self._upload_sweeper = None
+
+    def _start_uploads(self):
+        self._upload_sweeper = asyncio.create_task(self._sweep_uploads())
+
+    async def _stop_uploads(self):
+        if self._upload_sweeper is not None:
+            self._upload_sweeper.cancel()
+            await asyncio.gather(self._upload_sweeper, return_exceptions=True)
+            self._upload_sweeper = None
+        await self.gramlot_server._uploads.close_all()
+
+    async def _upload(self, scope, headers, receive, owner):
+        media = headers.get(b"content-type", b"").split(b";", 1)[0].strip().lower()
+        if media != b"application/octet-stream":
+            return self.reply(415, "Expected application/octet-stream")
+        server = self.gramlot_server
+        try:
+            page_id = headers[b"x-gramlot-page-id"].decode("ascii")
+            transfer_id = headers[b"x-gramlot-transfer-id"].decode("ascii")
+            token = headers[b"x-gramlot-upload-token"].decode("ascii")
+            transfer = server._upload_admit(
+                page_id=page_id, owner=owner, identity=await self._identity(scope),
+                transfer_id=transfer_id, token=token,
+            )
+        except (KeyError, UnicodeError, PermissionError, LookupError, ValueError):
+            return self.reply(403, "Upload admission refused")
+        try:
+            while True:
+                event = await receive()
+                if event["type"] == "http.disconnect":
+                    raise ConnectionError("Upload disconnected")
+                chunk = event.get("body", b"")
+                for offset in range(0, len(chunk), 65536):
+                    await transfer.write(chunk[offset:offset + 65536])
+                    server._uploads.touch(transfer_id, page_id, owner)
+                if not event.get("more_body", False):
+                    break
+            result = await transfer.finish()
+            return self.reply(200, to_tytx(result), "application/json")
+        except asyncio.CancelledError:
+            try:
+                await asyncio.shield(transfer.abort())
+            finally:
+                raise
+        except Exception:
+            try:
+                await transfer.abort()
+            except Exception:
+                pass
+            return self.reply(400, "Upload did not complete; query its status")
+
+    async def _sweep_uploads(self):
+        while True:
+            await asyncio.sleep(_SWEEP_INTERVAL)
+            try:
+                server = self.gramlot_server
+                server._prune()
+                await server._uploads.expire()
+                records = list(server._uploads._records.values())
+                for page_id, owner in {(r["page_id"], r["owner"]) for r in records}:
+                    if page_id not in server._pages:
+                        await server._uploads.close_page(page_id, owner)
+            except Exception:
+                logger.exception("Upload cleanup failed; unresolved records are retained")
+
+    @staticmethod
+    async def _send(send, reply: base.Reply) -> None:
+        headers = {
+            "content-type": reply.content_type,
+            # A 304 carries no Content-Length: there it would state the size of the file.
+            **({} if reply.status == 304 else {"content-length": str(len(reply.body))}),
+            **{name.lower(): value for name, value in reply.headers},
+        }
+        headers = [(name.encode("latin-1"), value.encode("latin-1")) for name, value in headers.items()]
+        await send({"type": "http.response.start", "status": reply.status, "headers": headers})
+        await send({"type": "http.response.body", "body": reply.body})

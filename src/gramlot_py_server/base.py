@@ -384,6 +384,8 @@ class Adapter:
             server.close(text, owner=request.owner)
         except InvalidRequest:
             return self.reply(400, "Invalid JSON request")
+        if server._uploads is not None:
+            await server._uploads.close_page(json.loads(text)["pageId"], request.owner)
         return self.reply(200, json.dumps({"ok": True}), JSON)
 
     async def page(self, request: Request) -> Reply:

@@ -115,7 +115,8 @@ path that no other application claims, the prefix is empty and the cookie
 
 Block ID: **GP-505-020**.
 
-- **Routes.** One `index` route receives every path below the mount,
+- **Routes.** The adapter receives binary uploads directly from ASGI. Its
+  `index` route receives the other paths below the mount,
   `assets/gramlot.js` and `gramlot/rpc` included. It reads `request.path` and
   serves the runtime, the pages, the core themes, the files of `assets`, the
   companions and the protocol URLs.
@@ -130,11 +131,22 @@ Block ID: **GP-505-020**.
   Errors are plain text with `Content-Type: text/plain; charset=utf-8`, as in the
   other adapters, for example `Invalid envelope`. The
   outcomes of a call are not errors: they arrive in the 200 response envelope.
-- **Request body.** The application reads the raw body and passes it to
+- **RPC request body.** The application reads the raw body and passes it to
   `GramlotServer.call` as text. The adapter fixes no size, and Kajenn 0.5
   reads the whole body before the route runs; a size limit declared on the
   application is kajenn-org/kajenn#32. The media type of `Content-Type` is compared with
   `application/json`; parameters such as `charset` are ignored.
+- **Binary uploads.** The uploader prepares a transfer over RPC, then posts
+  `application/octet-stream` to `<mount>/gramlot/upload`. In the server process
+  the adapter checks the page, owner cookie, current Kajenn avatar and single-use
+  token before reading the body. It reads one ASGI event at a time and passes
+  at most 64 KiB per write to the target. The declared size must fit the target's
+  `max_bytes`; the received byte count must match the declared size. Disconnects,
+  cancellation and excess bytes abort the transfer. Page close and the periodic
+  expiry sweep release outstanding targets.
+- **Spawned applications.** With a `spawner`, Kajenn buffers the request in the
+  parent process before the child can admit it. `KAJENN_HTTP_MAX_BODY_BYTES`
+  limits the buffered body. Use an in-process application for end-to-end streaming.
 - **Cookies.** The page response carries `gramlot_owner`. In the example the
   Kajenn site also sets its own `session_id` cookie; the adapter does not read
   it.
@@ -169,15 +181,15 @@ to `RoutedApplication`. The site recipe passes them.
 
 - `gramlot_server`: a subclass of the core `GramlotFileServer` built on `pages`
   with the URLs `/assets/gramlot.js`, `/gramlot/rpc`, `/gramlot/close`. Its
-  `capabilities` is `["auth"]`; `evaluate_auth(rule, *, owner, identity)`
+  `capabilities` is `["auth", "upload"]`; `evaluate_auth(rule, *, owner, identity)`
   evaluates a rule against the tags of `identity`, the Kajenn avatar that the
   application passes with the call. The server keeps no avatar between calls.
 - `content_security_policy`: the configured policy or `None`.
 - `assets`: the map of URLs to files, `{}` when not given.
-- `index`: the route of every path below the mount.
+- `index`: the route for pages, resources and JSON protocol requests.
 - `mount_path`: `/<mount>`, or `""` at the site root.
-- `on_shutdown()`: the Kajenn lifecycle hook; it calls `shutdown()` and forgets
-  every open page.
+- `on_startup()` starts the upload expiry task. Shutdown and application removal
+  stop the task, abort outstanding transfers and release the registered pages.
 - `read_body(body_raw)`: the raw request body of the site recipe's
   `request(body="raw")`.
 
@@ -193,6 +205,7 @@ Paths below are without the mount.
 | `GET`, `HEAD` of a URL of `assets` | 200, the file with the media type of the map |
 | `GET`, `HEAD /<file>.css`, `/<file>.js` | 200 `text/css; charset=utf-8` or `text/javascript; charset=utf-8` when the real path is below the pages folder; 404 `Not found` otherwise |
 | `POST /gramlot/rpc`, `/gramlot/close` | as the [Uvicorn endpoints](120-reference.md) |
+| `POST /gramlot/upload` | Binary body of a prepared upload (GP-505-020). |
 | other methods | 405 `Method not allowed`, with `Allow`: `GET` on a page path, `GET, HEAD` on a file, `POST` on `/gramlot/*` |
 
 Declare Source fragments with `@source` and mount them with `remote`;
@@ -201,8 +214,7 @@ use `dataRpc` for endpoint values and `dataRemote` for lazy Data. See
 and [Remote content and lazy Data](https://github.com/gramlot-org/gramlot/blob/main/docs/public/099-remote-content.md#gc-095-105).
 
 The Kajenn adapter passes the envelope to `GramlotServer.call` as the other
-adapters do and announces the capability `auth`: the bootstrap `config` carries
-`"capabilities": ["auth"]`. With each call through `/gramlot/rpc` the
+adapters do and announces `auth` and `upload` in the bootstrap. With each call through `/gramlot/rpc` the
 application passes the request's Kajenn avatar (`request.avatar()`), or `None`
 when the request is anonymous, as the `identity` of `GramlotServer.call`. The
 `evaluate_auth` of `gramlot_server` evaluates an `auth` rule with

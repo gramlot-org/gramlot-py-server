@@ -18,6 +18,7 @@ from kajenn.exceptions import HTTPException, WebSocketDisconnect
 from kajenn.websocket import WebSocket
 
 from gramlot_py_server import base
+from gramlot_py_server.asgi_upload import _AsgiUploadAdapter
 from gramlot_py_server.store_channel import _StoreChannel
 from gramlot_py_server.terminal_channel import _TerminalChannel
 from gramlot_py_server.gallery import add_gallery
@@ -38,8 +39,8 @@ class _KajennFileServer(_CollectionFileServer):
 
     @property
     def capabilities(self) -> list[str]:
-        """The capabilities announced in the bootstrap: ``auth``."""
-        return ["auth"]
+        """Announce auth alongside the capabilities installed by this host."""
+        return ["auth", *super().capabilities]
 
     def evaluate_auth(self, rule, *, owner, identity):
         """``None`` when the tags of the avatar ``identity`` satisfy ``rule``, else
@@ -123,7 +124,7 @@ class _KajennOperations:
         return task.result()
 
 
-class Application(_KajennOperations, base.Adapter, RoutedApplication):
+class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
     """A Kajenn routed application backed by ``gramlot.server.GramlotFileServer``.
 
     The application builds ``_KajennFileServer``, a ``GramlotFileServer`` with the
@@ -151,6 +152,7 @@ class Application(_KajennOperations, base.Adapter, RoutedApplication):
         super().__init__(pages, **options)
         self.gramlot_server._database_access = self
         self._init_operations()
+        self._init_uploads()
         self._store_channel = _StoreChannel(self.gramlot_server, self.gramlot_server._invoke, self._store_request)
         self._terminal_channel = _TerminalChannel(self.gramlot_server, self._operation)
         self.gramlot_server.websocket_url = "/gramlot/store" if websocket else None
@@ -161,6 +163,23 @@ class Application(_KajennOperations, base.Adapter, RoutedApplication):
     def mount_path(self) -> str:
         """The mount prefix of the browser URLs: ``/<mount>``, or ``""`` at the site root."""
         return f"/{self.mount}" if self.mount else ""
+
+    async def __call__(self, scope, receive, send):
+        # Kajenn removes the mount before dispatch. Its routed request would
+        # buffer the body, so receive the binary channel directly from ASGI.
+        if scope["type"] != "http" or scope["path"] != "/gramlot/upload":
+            return await super().__call__(scope, receive, send)
+        if scope["method"] == "POST":
+            headers = {key.lower(): value for key, value in scope["headers"]}
+            owner = self.owner_of(headers.get(b"cookie", b"").decode("latin-1"))
+            reply = await self._upload(scope, headers, receive, owner)
+        else:
+            reply = self.refuse("POST")
+        await self._send(send, reply)
+
+    async def _identity(self, scope):
+        await self.authenticate_scope(scope)
+        return scope["auth"]
 
     @route(media_type="text/html")
     async def index(self, *segments, _request, body_raw=None, **_query):
@@ -236,8 +255,14 @@ class Application(_KajennOperations, base.Adapter, RoutedApplication):
             raise RuntimeError("Application requires request(body='raw')")
         return body_raw or b""
 
-    def on_shutdown(self) -> None:
-        """Forget every registered page when the Kajenn server stops."""
+    async def on_startup(self) -> None:
+        self._start_uploads()
+
+    async def on_remove(self) -> None:
+        await self.on_shutdown()
+
+    async def on_shutdown(self) -> None:
+        await self._stop_uploads()
         self.shutdown()
 
 

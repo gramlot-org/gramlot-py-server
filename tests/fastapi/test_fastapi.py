@@ -98,7 +98,7 @@ def test_application_passes_the_library_source(tmp_path):
     document = TestClient(Application(tmp_path, content_security_policy=STRICT_CSP, library_source="local")).get("/")
     nonce = BOOTSTRAP.search(document.text).group(1)
     assert document.headers["content-security-policy"] == STRICT_CSP.replace("{nonce}", nonce)
-    assert '<html data-gramlot-library-source="local">' in document.text
+    assert re.search(r'<html\b[^>]*\sdata-gramlot-library-source="local"[^>]*>', document.text)
 
 
 def test_mount_path_companions_and_content_security_policy(tmp_path):

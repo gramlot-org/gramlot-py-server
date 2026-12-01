@@ -182,7 +182,9 @@ async def test_the_site_recipe_passes_the_library_source(tmp_path):
         document = await client.get("/")
         nonce = BOOTSTRAP.search(document.text).group(1)
         assert document.headers["content-security-policy"] == STRICT_CSP.replace("{nonce}", nonce)
-        assert re.search(r'<html\b[^>]*\sdata-gramlot-library-source="local"[^>]*>', document.text)
+        html_tag = re.search(r'<html\b[^>]*>', document.text).group(0)
+        assert 'data-gramlot-library-source="local"' in html_tag
+        assert 'data-gramlot-theme-root="/page/themes/"' in html_tag
 
 
 @pytest.mark.asyncio

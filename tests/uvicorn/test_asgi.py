@@ -163,7 +163,9 @@ async def test_library_source_reaches_the_policy_and_the_document(tmp_path, sour
     policy = response.headers["content-security-policy"]
     assert f"'nonce-{nonce}'" in policy
     assert ("https://cdn.jsdelivr.net" in policy) is (source == "cdn")
-    assert re.search(rf'<html\b[^>]*\sdata-gramlot-library-source="{source}"[^>]*>', response.text)
+    html_tag = re.search(r'<html\b[^>]*>', response.text).group(0)
+    assert f'data-gramlot-library-source="{source}"' in html_tag
+    assert 'data-gramlot-theme-root="/themes/"' in html_tag
 
 
 async def raw_get(app, path):

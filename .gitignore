@@ -11,3 +11,6 @@ dist/
 .venv/
 
 .DS_Store
+
+# Secondary git worktrees
+worktrees/

@@ -23,12 +23,15 @@ def prepare_database(database):
         database.parent.mkdir(parents=True, exist_ok=True)
         db = AsqueelDb(source)
         try:
-            with db.session() as session:
+            session = db.session()
+            try:
                 session.migrate()
                 table = session.table('app.customer')
                 for customer in model.CUSTOMERS:
                     table.insert(dict(customer))
                 session.commit()
+            finally:
+                session.close()
         finally:
             db.close()
     return source

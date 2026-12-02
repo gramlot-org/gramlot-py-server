@@ -7,6 +7,27 @@ in `.github/release-notes/`.
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-02
+
+### Changed
+
+- The package requires the Gramlot core 0.5.2 or later, `gramlot>=0.5.2,<0.6.0`.
+  Core 0.5.2 runs the IndexPage logic of the gallery without page delegation.
+
+### Added
+
+- The Uvicorn and Kajenn adapters run `PageStore.on_startup` and
+  `PageStore.run_sync` (#38). Uvicorn runs a store operation under the store
+  lock. When `on_startup` fails, the adapter closes the page and the client
+  channel.
+- The Flask and Django adapters refuse a PageStore that defines `on_startup`,
+  because each request has its own loop.
+
+### Fixed
+
+- The Kajenn DB gallery opens and closes its asqueel session without `with`.
+  It works with asqueel 0.9.5 and 0.10 (#42).
+
 ## [0.5.0] — 2026-12-02
 
 This version follows the shared Gramlot 0.5.0 line. All Gramlot packages have

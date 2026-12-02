@@ -4,7 +4,7 @@
 
 ```sh
 python -m venv .venv
-.venv/bin/pip install "gramlot>=0.3.6" -e ".[uvicorn,django,flask,fastapi,kajenn,gallery,test]"
+.venv/bin/pip install "gramlot>=0.5.0,<0.6.0" -e ".[uvicorn,django,flask,fastapi,kajenn,gallery,test]"
 .venv/bin/pip install ruff mypy      # lint and type checks, configured in pyproject.toml
 .venv/bin/pip install -e ".[docs]"   # documentation only
 git config core.hooksPath hooks
@@ -66,7 +66,9 @@ node scripts/verify_gallery_browser.mjs .venv/bin/python "$PLAYWRIGHT_ENTRY" chr
 ## Releases
 
 Only with owner authorization. A release is the tag `vX.Y.Z` on `main`, with
-`version` in `pyproject.toml` equal to it and `.github/release-notes/vX.Y.Z.md`
-present; the workflow `Publish release` (`.github/workflows/publish.yml`), run
-by hand on the tag, runs the full tests only when started with `full_tests`, builds, creates the GitHub release and uploads to
-PyPI with trusted publishing.
+`version` in `pyproject.toml` equal to it and the section `## [X.Y.Z]` in
+`CHANGELOG.md`. Run the workflow `Publish release`
+(`.github/workflows/publish.yml`) by hand on the tag. It runs the full tests
+only when started with `full_tests`. It builds the distributions, creates the
+GitHub release with that section as its notes and uploads to PyPI with trusted
+publishing.

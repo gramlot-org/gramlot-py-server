@@ -114,7 +114,9 @@ async def test_the_page_policy_and_document_follow_the_library_source(tmp_path, 
     nonce = re.search(r'nonce="([^"]+)"', html).group(1)
     origin = " https://cdn.jsdelivr.net" if source == "cdn" else ""
     assert policy == f"script-src 'nonce-{nonce}'{origin}; object-src 'none'"
-    assert f'<html data-gramlot-library-source="{source}">' in html
+    html_tag = re.search(r'<html\b[^>]*>', html).group(0)
+    assert f'data-gramlot-library-source="{source}"' in html_tag
+    assert 'data-gramlot-theme-root="/themes/"' in html_tag
 
 
 def test_an_unknown_library_source_is_refused(tmp_path):

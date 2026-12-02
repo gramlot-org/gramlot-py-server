@@ -562,3 +562,86 @@ class PageStore(BaseStore):
             async with channel(app, cookie, "unknown", prefix="/py") as (opened, _, _):
                 assert opened["code"] == 1008
         app.gramlot_server.close_all()
+
+    @pytest.mark.asyncio
+    async def test_on_startup_writes_through_run_sync_beside_binder_changes(self, tmp_path):
+        (tmp_path / "index.py").write_text("""from gramlot import Page as BasePage, PageStore as BaseStore
+from genro_bag import Bag
+import asyncio
+class Page(BasePage):
+    def main(self, root): root.div('Feed')
+class PageStore(BaseStore):
+    def main(self, root):
+        root.dataSetter('work', Bag(dict(counter=0, double=0, request='', reply='')))
+        root.dataController(func='derive', counter='^work.counter')
+        root.dataController(func='answer', request='^work.request')
+    def derive(self, node, counter): self.data.set_item('work.double', counter * 2)
+    def answer(self, node, request): self.data.set_item('work.reply', request.upper())
+    async def on_startup(self):
+        for value in range(1, 11):
+            await asyncio.sleep(0.005)
+            await self.run_sync(self.data.set_item, 'work.counter', value)
+""")
+        app = self.create_application(tmp_path, websocket=True)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            page_id, cookie = await open_page(client)
+            store = app.gramlot_server.page_store(page_id, owner=client.cookies['gramlot_owner'])
+            async with channel(app, cookie, page_id) as (_, send, receive):
+                await send(dict(op='subscribe', binderId='view', path='work'))
+                snapshot = from_tytx((await receive())['text'])
+                counters = [snapshot['value'].get_item('counter')]
+                for index in range(10):
+                    await send(dict(op='change', binderId='view', path='request',
+                                    evt='upd_value', value=f'r{index}', attr={}))
+                replies = []
+                while counters[-1] != 10 or len(replies) != 10:
+                    message = from_tytx((await receive())['text'])
+                    if message['path'] == 'counter':
+                        counters.append(message['value'])
+                        # The controller's write follows its trigger: nothing interleaves.
+                        following = from_tytx((await receive())['text'])
+                        assert (following['path'], following['value']) == ('double', message['value'] * 2)
+                    else:
+                        assert message['path'] == 'reply'
+                        replies.append(message['value'])
+                assert counters == list(range(counters[0], 11))
+                assert replies == [f'R{index}' for index in range(10)]
+                await store._startup_task
+                assert (store.data.get_item('work.double'), store.data.get_item('work.reply')) == (20, 'R9')
+        app.gramlot_server.close_all()
+
+    @pytest.mark.asyncio
+    async def test_on_startup_failure_closes_the_page_and_the_client_channel(self, tmp_path, caplog):
+        (tmp_path / "index.py").write_text("""from gramlot import Page as BasePage, PageStore as BaseStore
+import asyncio, threading
+class Page(BasePage):
+    def main(self, root): root.div('Feed')
+class PageStore(BaseStore):
+    def main(self, root):
+        self.subscribed = threading.Event()
+        root.dataSetter('status', 'idle')
+    def subscribe(self, binder_id, path, send):
+        super().subscribe(binder_id, path, send)
+        self.subscribed.set()
+    async def on_startup(self):
+        while not self.subscribed.is_set():
+            await asyncio.sleep(0.01)
+        await self.run_sync(self.data.set_item, 'status', 'loading')
+        raise ValueError('feed unavailable')
+""")
+        app = self.create_application(tmp_path, websocket=True)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            page_id, cookie = await open_page(client)
+            store = app.gramlot_server.page_store(page_id, owner=client.cookies['gramlot_owner'])
+            async with channel(app, cookie, page_id) as (_, send, receive):
+                await send(dict(op='subscribe', binderId='view', path='status'))
+                assert from_tytx((await receive())['text'])['op'] == 'snapshot'
+                assert from_tytx((await receive())['text'])['value'] == 'loading'
+                # The browser fails its PageStoreConnection on this message and closes the socket.
+                assert from_tytx((await receive())['text']) == {'op': 'closed', 'pageId': page_id}
+                await send(dict(op='change', binderId='view', path='', evt='upd_value', value='x', attr={}))
+                assert (await receive())['code'] == 1008
+            assert store._closed
+            assert page_id not in app.gramlot_server._pages
+        assert 'feed unavailable' in caplog.text
+        app.gramlot_server.close_all()

@@ -349,3 +349,17 @@ def test_the_registered_pages_are_forgotten_at_exit(tmp_path):
     assert integration.gramlot_server._pages == {}
     main = client.post("/hello/gramlot/rpc", envelope(page_id(document)), content_type="application/json")
     assert rpc_outcome(main.content) == "page_expired"
+
+
+def test_a_page_store_with_on_startup_is_refused(tmp_path):
+    import asyncio
+    import pytest
+    (tmp_path / "index.py").write_text("from gramlot import Page as Base, PageStore as BaseStore\n"
+                                       "class Page(Base):\n"
+                                       "    def main(self, root): root.h1('Feed')\n"
+                                       "class PageStore(BaseStore):\n"
+                                       "    async def on_startup(self): pass\n")
+    pages = Pages(tmp_path)
+    with pytest.raises(RuntimeError, match="Uvicorn or Kajenn, not Django"):
+        asyncio.run(pages.gramlot_server.open_page("/", owner="owner"))
+    assert pages.gramlot_server._pages == {}

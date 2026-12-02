@@ -27,6 +27,12 @@ class _DjangoFileServer(_CollectionFileServer):
         result = await sync_to_async(function, thread_sensitive=True)(*args, **kwargs)
         return await result if inspect.isawaitable(result) else result
 
+    def resolve_page_store(self, page_class):
+        """Each request runs in its own event loop: a PageStore with ``on_startup`` is refused."""
+        store_class = super().resolve_page_store(page_class)
+        base.require_lasting_loop(store_class, "Django")
+        return store_class
+
 
 class Pages(base.Adapter):
     """Own a Gramlot ``GramlotFileServer`` and expose it at one Django URLconf mount point.
@@ -39,6 +45,7 @@ class Pages(base.Adapter):
 
     Django has no shutdown signal: the registered pages are forgotten when the
     interpreter exits or the ``Pages`` is collected (``close_at_exit``).
+    Each request runs in its own event loop, so a PageStore with ``on_startup`` is refused.
     The HTTP rules, the same in every adapter, are those of ``gramlot_py_server.base``.
     """
 

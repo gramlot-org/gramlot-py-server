@@ -1,5 +1,6 @@
 """Real SQLite queries for the explicitly configured Asqueel selector provider."""
-from contextlib import contextmanager
+from contextlib import closing
+from unittest.mock import Mock
 import re
 import json
 from importlib.resources import files
@@ -46,7 +47,7 @@ def test_hard_condition_and_filter_apply_to_every_stage_and_lookup(provider):
 
 def test_literal_case_sensitive_null_and_database_changes(provider):
     db, shared = provider
-    with shared.session() as session:
+    with closing(shared.session()) as session:
         session.table("demo.customer").insert({"id": 11, "name": "100%_literal\\path", "city": None, "active": 1})
         session.commit()
     assert db.select(dbtable="customers", _querystring="%_literal\\path")["rows"][0]["id"] == 11
@@ -54,7 +55,7 @@ def test_literal_case_sensitive_null_and_database_changes(provider):
     assert db.select(dbtable="customers", _querystring="ada", ignoreCase=False)["rows"] == []
     assert db.select(dbtable="customers", _querystring="ADA", ignoreCase=True)["rows"][0]["id"] == 0
     assert db.select(dbtable="customers", _querystring="", city=None)["rows"][0]["id"] == 11
-    with shared.session() as session:
+    with closing(shared.session()) as session:
         session.table("demo.customer").sql_update({"id": 3, "name": "Elena Verdi"})
         session.commit()
     assert db.select(dbtable="customers", _querystring="bianchi")["rows"] == []
@@ -89,13 +90,10 @@ def test_session_context_exits_on_success_and_query_failure(provider, monkeypatc
     original = shared.session
     exited = []
 
-    @contextmanager
     def session():
-        try:
-            with original() as opened:
-                yield opened
-        finally:
-            exited.append(True)
+        opened = Mock(wraps=original())
+        exited.append(opened)
+        return opened
 
     monkeypatch.setattr(shared, "session", session)
     db.select(dbtable="customers", _id=0)
@@ -106,6 +104,8 @@ def test_session_context_exits_on_success_and_query_failure(provider, monkeypatc
     with pytest.raises(Exception):
         broken.select(dbtable="broken", _querystring="Ada")
     assert len(exited) == count + 1
+    for opened in exited:
+        opened.close.assert_called_once_with()
 
 
 @pytest.mark.asyncio

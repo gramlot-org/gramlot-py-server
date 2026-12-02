@@ -182,7 +182,9 @@ async def test_the_site_recipe_passes_the_library_source(tmp_path):
         document = await client.get("/")
         nonce = BOOTSTRAP.search(document.text).group(1)
         assert document.headers["content-security-policy"] == STRICT_CSP.replace("{nonce}", nonce)
-        assert '<html data-gramlot-library-source="local">' in document.text
+        html_tag = re.search(r'<html\b[^>]*>', document.text).group(0)
+        assert 'data-gramlot-library-source="local"' in html_tag
+        assert 'data-gramlot-theme-root="/page/themes/"' in html_tag
 
 
 @pytest.mark.asyncio
@@ -389,7 +391,7 @@ async def test_shutdown_forgets_every_page(tmp_path):
         page_id = page_id_of(await client.get("/"))
         main = await client.post("/gramlot/rpc", content=envelope(page_id), headers=RPC_HEADERS)
         assert main.status_code == 200
-        server.applications["pages"].on_shutdown()
+        await server.applications["pages"].on_shutdown()
         expired = await client.post("/gramlot/rpc", content=envelope(page_id), headers=RPC_HEADERS)
         assert rpc_outcome(expired.text) == "page_expired"
 
@@ -399,7 +401,7 @@ async def test_auth_capability_evaluates_the_avatar_tags(tmp_path, tmp_path_fact
     conformance_pages(tmp_path)
     async with client_for(auth_site(tmp_path, tmp_path_factory.mktemp("auth"))) as client:
         document = await client.get("/")
-        assert '"capabilities":["auth"]' in document.text
+        assert '"capabilities":["auth","upload"]' in document.text
         page_id = page_id_of(document)
 
         async def check_endpoint_auth(auth=None):

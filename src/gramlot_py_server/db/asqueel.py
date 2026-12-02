@@ -60,7 +60,8 @@ class AsqueelSelect:
         parameters = dict(sqlparams or {})
         if any(name.startswith("selector_") for name in parameters):
             raise ValueError("selector_ parameters are reserved")
-        with self.database.session() as session:
+        session = self.database.session()
+        try:
             model_table = session.table(table)
             if caption is None:
                 caption = model_table.model.attributes.get('caption_field')
@@ -94,6 +95,8 @@ class AsqueelSelect:
             if dtype not in _INTEGER_DTYPES | _TEXT_DTYPES:
                 raise TypeError("Selection identifiers require a text or integer model field")
             identity_type = int if dtype in _INTEGER_DTYPES else str
+        finally:
+            session.close()
         self.tables[name] = _SelectionTable(table, identifier, caption, search,
             tuple(projections), ordering, tuple(filters), where, parameters, identity_type,
             projections, headers, default_search, default_order)
@@ -152,7 +155,8 @@ class AsqueelSelect:
         elif not isinstance(_querystring, str):
             raise TypeError("_querystring must be text")
 
-        with self.database.session() as session:
+        session = self.database.session()
+        try:
             table = session.table(definition.table)
             projections = dict(definition.expressions)
             headers = dict(definition.headers)
@@ -212,6 +216,8 @@ class AsqueelSelect:
                 rows = search((hard, soft))
                 if not rows and soft:
                     rows = search((hard,))
+        finally:
+            session.close()
         for row in rows:
             _identity(row[definition.identifier], definition.identity_type)
             if not isinstance(row[caption], str):

@@ -111,7 +111,7 @@ the runtime URL and runs it with
 "resources": {"css": [url…], "js": [{"url", "group"}…]}}`. `config` also has
 `devices`, `locale` and `timeZone` when the page declares them; `resources` also
 has `collections` when the adapter has them. The URLs carry the
-mount prefix; Uvicorn advertises `["upload"]`, Kajenn advertises `["auth"]`, and the other adapters advertise `[]`. `nameSyntax` is the syntax of a method name that
+mount prefix; Uvicorn advertises `["upload"]`, Kajenn advertises `["auth", "upload"]`, and the other adapters advertise `[]`. `nameSyntax` is the syntax of a method name that
 the core server declares. `css` starts with the theme of the page (the base
 theme `/themes/gramlot-base/theme.css`), then the `Page.css` URLs and the
 companion stylesheet. The logic module, `<page>.js` or `<page>_aux.js`, when

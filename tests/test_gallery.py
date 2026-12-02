@@ -74,12 +74,14 @@ def logic_catalog(tmp_path):
 
 
 def test_stage_accepts_logic_modules_with_and_without_logic(tmp_path):
+    """gramlot-examples 0.5 takes a page module as logic only when it exports ``Logic``."""
     pages = tmp_path / "staged"
     pages.mkdir()
     assets = stage(pages, logic_catalog(tmp_path), "/py")
-    for key, name in (("extra-01", "01_plain"), ("extra-02", "02_logic")):
-        assert (pages / f"pages/logic/{name}_aux.js").read_text() == f'export * from "/py/pages/logic/{name}.js";\n'
-        assert assets[f"/pages/logic/{name}.js"]["type"] == "text/javascript; charset=utf-8"
+    assert not (pages / "pages/logic/01_plain_aux.js").exists()
+    assert assets["/pages/logic/01_plain.js"]["type"] != "text/javascript; charset=utf-8"
+    assert (pages / "pages/logic/02_logic_aux.js").read_text() == 'export * from "/py/pages/logic/02_logic.js";\n'
+    assert assets["/pages/logic/02_logic.js"]["type"] == "text/javascript; charset=utf-8"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to import the staged modules")
@@ -88,14 +90,14 @@ def test_staged_companions_import_with_and_without_logic(tmp_path):
     pages = tmp_path / "staged"
     pages.mkdir()
     stage(pages, logic_catalog(tmp_path), tmp_path.as_uri())
+    assert not (pages / "pages/logic/01_plain_aux.js").exists()
     script = (
-        f"const plain = await import({(pages / 'pages/logic/01_plain_aux.js').as_uri()!r});\n"
         f"const logic = await import({(pages / 'pages/logic/02_logic_aux.js').as_uri()!r});\n"
-        "console.log(JSON.stringify([plain.Logic === undefined, typeof logic.Logic, new logic.Logic().twice(4)]));\n"
+        "console.log(JSON.stringify([typeof logic.Logic, new logic.Logic().twice(4)]));\n"
     )
     result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == [True, "function", 8]
+    assert json.loads(result.stdout) == ["function", 8]
 
 
 def test_gallery_without_gramlot_examples_names_the_extra(monkeypatch):

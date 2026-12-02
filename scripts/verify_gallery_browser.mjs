@@ -117,17 +117,17 @@ try {
                     }
                     // The logo may still be loading when the page has started: wait for it.
                     await index.page.waitForFunction(() => {
-                        const image = document.querySelector('.index-logo');
+                        const image = document.querySelector('.gramlot-index-header img');
                         return image?.complete && image.naturalWidth > 0;
                     }, null, {timeout: 10000}).catch(error => { throw new Error(`${label}: logo`, {cause: error}); });
                     const keys = Object.keys(galleryRoutes);
                     assert.ok(keys.includes('e01') && !keys.includes(`${environment}-01`), `${label}: links`);
                     assert.equal((await index.page.request.get(`${gallery.url}/${environment}-01`)).status(), 404);
                     await (await galleryRow(index.page, 'e01')).click();
-                    const frame = index.page.frameLocator('#frame-e01');
+                    const frame = index.page.frameLocator('#frame-single');
                     await frame.locator('body').waitFor();
                     await index.page.waitForFunction(() =>
-                        document.getElementById('frame-e01').contentWindow.gramlot?.state === 'started');
+                        document.getElementById('frame-single').contentWindow.gramlot?.state === 'started');
                     assert.deepEqual(index.errors, [], `${label} index`);
                     await index.page.close();
                     const routes = mount ? keys : ['c03'];

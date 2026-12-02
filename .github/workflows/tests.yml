@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install the released core and the adapter with its extras
-        run: python -m pip install "gramlot>=0.3.6" -e ".[${{ matrix.extras || matrix.framework }},test]" coverage
+        run: python -m pip install "gramlot>=0.5.0,<0.6.0" -e ".[${{ matrix.extras || matrix.framework }},test]" coverage
       - name: Install the native Kajenn database handlers
         if: matrix.framework == 'kajenn'
         run: python -m pip install "kajenn-db[asqueel,sqlalchemy,django]"
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install "gramlot>=0.3.6" -e ".[test,uvicorn,django,flask,fastapi,kajenn]"
+      - run: python -m pip install "gramlot>=0.5.0,<0.6.0" -e ".[test,uvicorn,django,flask,fastapi,kajenn]"
       - name: Install database backends for repository-wide contracts
         run: python -m pip install "kajenn-db[asqueel,sqlalchemy,django]"
       - run: python -m pytest -q tests/test_*.py
@@ -77,7 +77,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: python -m pip install "gramlot>=0.3.6" -e ".[uvicorn,django,flask,fastapi,kajenn,gallery]" "kajenn-db[asqueel]"
+      - run: python -m pip install "gramlot>=0.5.0,<0.6.0" -e ".[uvicorn,django,flask,fastapi,kajenn,gallery]" "kajenn-db[asqueel]"
       - name: Install Playwright Chromium
         run: |
           npm install --prefix "$RUNNER_TEMP/playwright" --no-fund --no-audit playwright

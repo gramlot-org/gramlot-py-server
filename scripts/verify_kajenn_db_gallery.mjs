@@ -56,6 +56,14 @@ for (const engine of engines.length ? engines : ['chromium']) {
             }
             assert.equal(await view.locator('#customer-name').inputValue(), name);
         }
+        // A click blocks a Gramlot button for 200 ms (#192). A new click on the same button waits for the end of the block.
+        const lastClicks = new Map();
+        async function clickButton(view, selector) {
+            const wait = 250 - (Date.now() - (lastClicks.get(selector) ?? 0));
+            if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+            await view.locator(selector).click();
+            lastClicks.set(selector, Date.now());
+        }
         async function load(view, key, name) {
             await view.locator('#customer-status').filter({hasText:/^(unset|loaded|saved|error)$/}).waitFor();
             await view.locator('#customer-key').fill(key);
@@ -66,12 +74,12 @@ for (const engine of engines.length ? engines : ['chromium']) {
         }
         async function save(view, name) {
             await view.locator('#customer-name').fill(name);
-            await view.locator('#save-customer').click();
+            await clickButton(view,'#save-customer');
             await status(view,'saved');
             assert.equal(await view.locator('#customer-error').textContent(),'');
         }
         async function reload(view, name) {
-            await view.locator('#reload-customer').click();
+            await clickButton(view,'#reload-customer');
             await status(view,'loaded');
             await customerName(view,name);
         }
@@ -79,12 +87,12 @@ for (const engine of engines.length ? engines : ['chromium']) {
         await save(single,'Mario saved in gallery');
         await reload(single,'Mario saved in gallery');
         await single.locator('#customer-name').fill('');
-        await single.locator('#save-customer').click();
+        await clickButton(single,'#save-customer');
         await status(single,'error');
         assert.match(await single.locator('#customer-error').textContent(),/Name is required/);
         await reload(single,'Mario saved in gallery');
         await single.locator('#customer-email').fill('anna@example.com');
-        await single.locator('#save-customer').click();
+        await clickButton(single,'#save-customer');
         await status(single,'error');
         assert.notEqual(await single.locator('#customer-error').textContent(),'');
         await reload(single,'Mario saved in gallery');

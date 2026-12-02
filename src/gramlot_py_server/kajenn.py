@@ -37,6 +37,12 @@ class _KajennFileServer(_CollectionFileServer):
     async def _invoke(self, function, *args, **kwargs):
         return await self._database_access._invoke_page(function, *args, **kwargs)
 
+    async def _invoke_store(self, function, *args, **kwargs):
+        """``PageStore.run_sync`` from the page's task: a registered Kajenn operation, as
+        for the store channel, then ``_invoke_page`` (pool and database release)."""
+        async with self._database_access._store_request():
+            return await self._invoke(function, *args, **kwargs)
+
     @property
     def capabilities(self) -> list[str]:
         """Announce auth alongside the capabilities installed by this host."""

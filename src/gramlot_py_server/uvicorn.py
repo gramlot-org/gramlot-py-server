@@ -11,6 +11,7 @@ from typing import Any
 
 from gramlot_py_server import base
 from gramlot_py_server.asgi_upload import _AsgiUploadAdapter
+from gramlot_py_server.collection_resources import _CollectionFileServer
 from gramlot_py_server.store_channel import _StoreChannel
 from gramlot_py_server.terminal_channel import _TerminalChannel
 from gramlot_py_server.gallery import add_gallery
@@ -62,29 +63,12 @@ class _AsgiWebSocket:
         await self.send({"type": "websocket.send", "bytes": data})
 
 
-class Application(_AsgiUploadAdapter):
-    """Serve a trusted page directory through Gramlot's ``GramlotFileServer``.
+class _UvicornFileServer(_CollectionFileServer):
+    """Store code runs on worker threads, one function at a time across the sockets."""
 
-    ``mount_path`` is the prefix of the request paths and is passed to
-    ``open_page`` as the mount prefix of browser URLs. With ``mount_path="/py"``
-    the application answers ``/py/…`` with the prefix removed and 404 to every
-    other path, as the Django, Flask and FastAPI adapters do. ``/py`` without the
-    final slash answers 301 to ``/py/``: pages link each other with relative URLs.
-    The path is the ASGI ``scope["path"]``, which the server has already decoded.
-
-    The HTTP rules, the same in every adapter, are those of ``gramlot_py_server.base``.
-    """
-
-    def __init__(self, pages: str | Path, *, websocket: bool = False, identity_provider=None, **options: Any) -> None:
-        if identity_provider is not None and not callable(identity_provider):
-            raise TypeError("identity_provider must be callable or None")
-        self.identity_provider = identity_provider
-        super().__init__(pages, **options)
-        self._init_uploads()
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
         self._store_mutations = asyncio.Lock()
-        self._store_channel = _StoreChannel(self.gramlot_server, self._invoke_store)
-        self._terminal_channel = _TerminalChannel(self.gramlot_server)
-        self.gramlot_server.websocket_url = "/gramlot/store" if websocket else None
 
     async def _invoke_store(self, function, *args, **kwargs):
         """Run synchronous store recipes off-loop, serially across this host's sockets."""
@@ -104,6 +88,32 @@ class Application(_AsgiUploadAdapter):
                 if not worker.cancelled():
                     worker.exception()
                 raise
+
+
+class Application(_AsgiUploadAdapter):
+    """Serve a trusted page directory through Gramlot's ``GramlotFileServer``.
+
+    ``mount_path`` is the prefix of the request paths and is passed to
+    ``open_page`` as the mount prefix of browser URLs. With ``mount_path="/py"``
+    the application answers ``/py/…`` with the prefix removed and 404 to every
+    other path, as the Django, Flask and FastAPI adapters do. ``/py`` without the
+    final slash answers 301 to ``/py/``: pages link each other with relative URLs.
+    The path is the ASGI ``scope["path"]``, which the server has already decoded.
+
+    The HTTP rules, the same in every adapter, are those of ``gramlot_py_server.base``.
+    """
+
+    server_class = _UvicornFileServer
+
+    def __init__(self, pages: str | Path, *, websocket: bool = False, identity_provider=None, **options: Any) -> None:
+        if identity_provider is not None and not callable(identity_provider):
+            raise TypeError("identity_provider must be callable or None")
+        self.identity_provider = identity_provider
+        super().__init__(pages, **options)
+        self._init_uploads()
+        self._store_channel = _StoreChannel(self.gramlot_server, self.gramlot_server._invoke_store)
+        self._terminal_channel = _TerminalChannel(self.gramlot_server)
+        self.gramlot_server.websocket_url = "/gramlot/store" if websocket else None
 
     async def __call__(self, scope, receive, send) -> None:
         if scope.get("type") == "websocket":

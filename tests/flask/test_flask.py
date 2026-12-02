@@ -295,3 +295,15 @@ def test_the_registered_pages_are_forgotten_at_exit(tmp_path):
     assert integration.gramlot_server._pages == {}
     main = client.post("/gramlot/rpc", data=envelope(page_id(document)), content_type="application/json")
     assert rpc_outcome(main.text) == "page_expired"
+
+
+def test_a_page_store_with_on_startup_is_refused(tmp_path):
+    import asyncio
+    import pytest
+    (tmp_path / "index.py").write_text(PAGE + "from gramlot import PageStore as BaseStore\n"
+                                       "class PageStore(BaseStore):\n"
+                                       "    async def on_startup(self): pass\n")
+    integration = mount_pages(Flask(__name__), tmp_path)
+    with pytest.raises(RuntimeError, match="Uvicorn or Kajenn, not Flask"):
+        asyncio.run(integration.gramlot_server.open_page("/", owner="owner"))
+    assert integration.gramlot_server._pages == {}

@@ -31,6 +31,7 @@ from secrets import token_urlsafe
 from types import MappingProxyType
 from typing import Any
 
+from gramlot import PageStore
 from gramlot.server import (
     GramlotFileServer,
     InvalidRequest,
@@ -47,6 +48,15 @@ JAVASCRIPT = "text/javascript; charset=utf-8"
 NO_STORE = "no-store"
 # The runtime and the core themes: the browser may keep them but must revalidate them with ETag.
 NO_CACHE = "no-cache"
+
+
+def require_lasting_loop(store_class: Any, framework: str) -> None:
+    """Refuse a PageStore with ``on_startup`` under ``framework``, whose event loop ends
+    with the request: the task of ``on_startup`` needs a loop that outlives it."""
+    if (isinstance(store_class, type) and issubclass(store_class, PageStore)
+            and store_class.on_startup is not PageStore.on_startup):
+        raise RuntimeError(f"PageStore.on_startup needs an event loop that outlives the request: "
+                           f"serve the page with Uvicorn or Kajenn, not {framework}")
 
 
 @dataclass(frozen=True)

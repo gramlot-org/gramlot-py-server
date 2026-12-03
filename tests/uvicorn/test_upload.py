@@ -45,7 +45,7 @@ async def test_stream_upload_and_reconcile_with_ownership_and_single_use(tmp_pat
         result = await rpc('prepare', {'operation':'import_source', 'metadata':{'name':'a.txt','size':2,'mediaType':'text/plain','context':{'recordId':'saved-123'},'fields':{'title':'Example','nested':{'rank':2}}}})
         grant = result['value']
         headers = {'content-type':'application/octet-stream', 'x-gramlot-page-id':config['pageId'],
-                   'x-gramlot-transfer-id':grant['transferId'], 'x-gramlot-upload-token':grant['authorization']}
+                   'x-gramlot-transfer-id':grant['transferId'], 'x-gramlot-upload-token':grant['authorization'], 'x-gramlot-upload-offset':'0'}
         async with httpx.AsyncClient(transport=transport, base_url='http://test') as other:
             assert (await other.post(config['uploadUrl'], headers=headers, content=b'ok')).status_code == 403
         response = await client.post(config['uploadUrl'], headers=headers, content=b'ok')
@@ -70,7 +70,7 @@ async def test_upload_over_declared_size_fails_and_cleans_partial(tmp_path):
             return from_tytx(response.text)
         grant = (await rpc('prepare', {'operation':'import_source', 'metadata':{'name':'a','size':2,'mediaType':'text/plain','context':{},'fields':{}}}))['value']
         headers = {'content-type':'application/octet-stream', 'x-gramlot-page-id':config['pageId'],
-                   'x-gramlot-transfer-id':grant['transferId'], 'x-gramlot-upload-token':grant['authorization']}
+                   'x-gramlot-transfer-id':grant['transferId'], 'x-gramlot-upload-token':grant['authorization'], 'x-gramlot-upload-offset':'0'}
         assert (await client.post('/gramlot/upload', headers=headers, content=b'oversize')).status_code == 400
         assert (await rpc('status', {'transferId':grant['transferId']}))['value'] == {'state':'unsaved'}
 
@@ -115,7 +115,7 @@ class Page(BasePage):
         assert result['value'] == {'trusted':'alice', 'client':'forged'}
         grant = (await call('upload', 'prepare', {'operation':'receive', 'metadata':{'name':'x','size':0,'mediaType':'','context':{},'fields':{}}}))['value']
         headers = {'content-type':'application/octet-stream', 'x-gramlot-page-id':config['pageId'],
-                   'x-gramlot-transfer-id':grant['transferId'], 'x-gramlot-upload-token':grant['authorization']}
+                   'x-gramlot-transfer-id':grant['transferId'], 'x-gramlot-upload-token':grant['authorization'], 'x-gramlot-upload-offset':'0'}
         response = await client.post('/gramlot/upload', headers=headers, content=b'')
         assert from_tytx(response.text) == {'state':'completed', 'result':'alice'}
         assert paths == ['/gramlot/rpc', '/gramlot/rpc', '/gramlot/upload']
@@ -135,7 +135,7 @@ async def test_host_rechecks_current_identity_against_operation_rule_on_binary_a
                    'params':{'operation':'import_source', 'metadata':{'name':'x','size':2,'mediaType':'','context':{},'fields':{}}}}
         grant = from_tytx((await client.post('/gramlot/rpc', content=to_tytx(request), headers={'content-type':'application/json'})).text)['value']
         headers = {'content-type':'application/octet-stream', 'x-gramlot-page-id':config['pageId'],
-                   'x-gramlot-transfer-id':grant['transferId'], 'x-gramlot-upload-token':grant['authorization']}
+                   'x-gramlot-transfer-id':grant['transferId'], 'x-gramlot-upload-token':grant['authorization'], 'x-gramlot-upload-offset':'0'}
         principal['identity'] = 'bob'
         assert (await client.post('/gramlot/upload', headers=headers, content=b'ok')).status_code == 403
         principal['identity'] = 'alice'
@@ -160,3 +160,30 @@ async def test_close_cleans_prepared_upload_after_checking_owner(tmp_path):
         await client.post('/gramlot/close', json={'pageId':config['pageId']})
         assert await record['transfer'].status() == {'state':'unsaved'}
         assert grant['transferId'] not in app.gramlot_server._uploads._records
+
+
+@pytest.mark.asyncio
+async def test_upload_in_two_blocks_answers_pending_then_completed(tmp_path):
+    # Each POST carries one block of UPLOAD_BLOCK_SIZE bytes; the last block may be shorter.
+    from gramlot.server.upload import UPLOAD_BLOCK_SIZE
+    (tmp_path / 'index.py').write_text(PAGE.replace('max_bytes=10', 'max_bytes=1048576')
+                                       .replace('"content": self.data.decode()', '"content": len(self.data)'))
+    app = Application(tmp_path)
+    transport = LifespanTransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
+        document = await client.get('/')
+        config = json.loads(re.search(r'await new PageBootstrap\((.+)\)\.run\(\);</script>', document.text).group(1))['config']
+        size = UPLOAD_BLOCK_SIZE + 10
+        request = {'id':'id', 'pageId':config['pageId'], 'contentType':'upload', 'name':'prepare',
+                   'params':{'operation':'import_source', 'metadata':{'name':'x','size':size,'mediaType':'','context':{},'fields':{}}}}
+        grant = from_tytx((await client.post('/gramlot/rpc', content=to_tytx(request), headers={'content-type':'application/json'})).text)['value']
+        headers = {'content-type':'application/octet-stream', 'x-gramlot-page-id':config['pageId'],
+                   'x-gramlot-transfer-id':grant['transferId'], 'x-gramlot-upload-token':grant['authorization']}
+        first = await client.post('/gramlot/upload', headers={**headers, 'x-gramlot-upload-offset':'0'},
+                                  content=b'a' * UPLOAD_BLOCK_SIZE)
+        assert first.status_code == 200
+        assert from_tytx(first.text) == {'state':'pending', 'offset':UPLOAD_BLOCK_SIZE}
+        second = await client.post('/gramlot/upload', headers={**headers, 'x-gramlot-upload-offset':str(UPLOAD_BLOCK_SIZE)},
+                                   content=b'b' * 10)
+        assert second.status_code == 200
+        assert from_tytx(second.text) == {'state':'completed', 'result':{'content':size, 'context':{}, 'fields':{}}}

@@ -5,7 +5,7 @@ import asyncio
 import logging
 
 from genro_tytx import to_tytx
-from gramlot.server.upload import _UploadRegistry
+from gramlot.server.upload import UPLOAD_BLOCK_SIZE, _UploadRegistry
 
 from gramlot_py_server import base
 
@@ -40,6 +40,7 @@ class _AsgiUploadAdapter(base.Adapter):
             page_id = headers[b"x-gramlot-page-id"].decode("ascii")
             transfer_id = headers[b"x-gramlot-transfer-id"].decode("ascii")
             token = headers[b"x-gramlot-upload-token"].decode("ascii")
+            offset = int(headers[b"x-gramlot-upload-offset"].decode("ascii"))
             transfer = server._upload_admit(
                 page_id=page_id, owner=owner, identity=await self._identity(scope),
                 transfer_id=transfer_id, token=token,
@@ -47,17 +48,22 @@ class _AsgiUploadAdapter(base.Adapter):
         except (KeyError, UnicodeError, PermissionError, LookupError, ValueError):
             return self.reply(403, "Upload admission refused")
         try:
+            # One POST carries one block of at most UPLOAD_BLOCK_SIZE bytes. Keep it in memory and
+            # commit it with Transfer.block(), which checks the offset and the length.
+            chunks, size = [], 0
             while True:
                 event = await receive()
                 if event["type"] == "http.disconnect":
                     raise ConnectionError("Upload disconnected")
                 chunk = event.get("body", b"")
-                for offset in range(0, len(chunk), 65536):
-                    await transfer.write(chunk[offset:offset + 65536])
-                    server._uploads.touch(transfer_id, page_id, owner)
+                size += len(chunk)
+                if size > UPLOAD_BLOCK_SIZE:
+                    raise ValueError("Upload block is too large")
+                chunks.append(chunk)
                 if not event.get("more_body", False):
                     break
-            result = await transfer.finish()
+            result = await transfer.block(offset, b"".join(chunks))
+            server._uploads.touch(transfer_id, page_id, owner)
             return self.reply(200, to_tytx(result), "application/json")
         except asyncio.CancelledError:
             try:

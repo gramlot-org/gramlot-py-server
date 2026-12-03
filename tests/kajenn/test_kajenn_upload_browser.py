@@ -42,16 +42,20 @@ def test_gallery_upload_from_browser(tmp_path):
                 page = browser.new_page()
                 page.goto(url)
                 expect(page.locator("#upload-notice")).to_have_text("This server accepts uploads.")
-                file = b"Kajenn upload queue\n"
+                # Larger than one block of 256 KB: the browser sends three POSTs with their offsets.
+                file = b"Kajenn upload queue\n" * 30720
                 page.locator("#upload-demo input[type=file]").set_input_files(
                     {"name": "sample.txt", "mimeType": "text/plain", "buffer": file}
                 )
-                with page.expect_response(lambda response: response.url.endswith("/demo/gramlot/upload")) as sent:
-                    page.get_by_role("button", name="Upload", exact=True).click()
-                assert sent.value.status == 200
-                outcome = from_tytx(sent.value.text())
-                assert outcome["state"] == "completed" and outcome["result"]["size"] == len(file)
+                sent = []
+                page.on("response", lambda response: sent.append(response)
+                        if response.url.endswith("/demo/gramlot/upload") else None)
+                page.get_by_role("button", name="Upload", exact=True).click()
                 expect(page.get_by_text("Last completed: sample.txt", exact=True)).to_be_visible()
+                assert [response.status for response in sent] == [200, 200, 200]
+                outcomes = [from_tytx(response.text()) for response in sent]
+                assert [outcome["state"] for outcome in outcomes] == ["pending", "pending", "completed"]
+                assert outcomes[-1]["result"]["size"] == len(file)
                 browser.close()
         finally:
             process.terminate()

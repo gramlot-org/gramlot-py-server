@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from genro_tytx import from_tytx, to_tytx
+from gramlot.server.upload import UPLOAD_BLOCK_SIZE
 
 from kajenn_support import auth_site
 from test_kajenn import client_for, page_id_of, site
@@ -49,7 +50,7 @@ async def prepare(client, page_id, size, **options):
                               headers={"content-type": "application/json"}, **options)
     grant = from_tytx(reply.text)["value"]
     return {"content-type": "application/octet-stream", "x-gramlot-page-id": page_id,
-            "x-gramlot-transfer-id": grant["transferId"], "x-gramlot-upload-token": grant["authorization"]}
+            "x-gramlot-transfer-id": grant["transferId"], "x-gramlot-upload-token": grant["authorization"], "x-gramlot-upload-offset": "0"}
 
 
 async def test_admit_before_read_and_stream_large_file(tmp_path):
@@ -81,14 +82,21 @@ async def test_admit_before_read_and_stream_large_file(tmp_path):
         reply = await client.post("/gramlot/upload", headers={"content-type": "text/plain"}, content=unread())
         assert reply.status_code == 415
 
-        async def body():
-            for offset in range(0, len(payload), 100_000):
-                yield payload[offset:offset + 100_000]
+        # The browser sends one POST for each block of UPLOAD_BLOCK_SIZE bytes, with its offset.
+        for offset in range(0, len(payload), UPLOAD_BLOCK_SIZE):
+            block = payload[offset:offset + UPLOAD_BLOCK_SIZE]
 
-        reply = await client.post("/gramlot/upload", headers=headers, auth=ada, content=body())
-        assert reply.status_code == 200
+            async def body(block=block):
+                for start in range(0, len(block), 100_000):
+                    yield block[start:start + 100_000]
+
+            reply = await client.post("/gramlot/upload", headers=headers | {"x-gramlot-upload-offset": str(offset)},
+                                      auth=ada, content=body())
+            assert reply.status_code == 200
+            if offset + len(block) < len(payload):
+                assert from_tytx(reply.text) == {"state": "pending", "offset": offset + len(block)}
         assert from_tytx(reply.text) == {"state": "completed", "result": {
-            "size": len(payload), "largest": 65536, "digest": hashlib.sha256(payload).hexdigest()}}
+            "size": len(payload), "largest": UPLOAD_BLOCK_SIZE, "digest": hashlib.sha256(payload).hexdigest()}}
         assert (await client.post("/gramlot/upload", headers=headers, auth=ada, content=unread())).status_code == 403
 
 

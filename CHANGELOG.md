@@ -7,6 +7,18 @@ in `.github/release-notes/`.
 
 ## [Unreleased]
 
+## [0.5.2] — 2026-12-03
+
+### Fixed
+
+- The upload endpoint of the Uvicorn and Kajenn adapters follows the block protocol of the
+  Gramlot core 0.5 browser client (#44). Each POST carries one block of at
+  most 256 KB and its `X-Gramlot-Upload-Offset` header. The endpoint answers
+  `{"state": "pending", "offset": n}` until the last block, and then the
+  result of the transfer. A file larger than one block now uploads.
+- The upload target receives each block in one `write` call, so a call
+  can carry up to 256 KB.
+
 ## [0.5.1] — 2026-12-02
 
 ### Changed

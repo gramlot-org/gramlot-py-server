@@ -147,6 +147,8 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
     alike; the application tells them apart by the ASGI ``raw_path``.
     An empty ``mount`` puts the application at the site root, without prefix.
 
+    The application is the ``application`` of its pages: ``Page.storage`` gives ``storage``.
+
     The HTTP rules, the same in every adapter, are those of ``gramlot_py_server.base``.
     """
 
@@ -157,6 +159,7 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
             raise TypeError("mount_path is the mount of the Kajenn application: declare mount in the site recipe")
         super().__init__(pages, **options)
         self.gramlot_server._database_access = self
+        self.gramlot_server.application = self
         self._init_operations()
         self._init_uploads()
         self._store_channel = _StoreChannel(self.gramlot_server, self.gramlot_server._invoke, self._store_request)
@@ -169,6 +172,14 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
     def mount_path(self) -> str:
         """The mount prefix of the browser URLs: ``/<mount>``, or ``""`` at the site root."""
         return f"/{self.mount}" if self.mount else ""
+
+    @property
+    def storage(self):
+        """The storage of the Kajenn server: the mounts of the ``storage`` section of the site recipe.
+
+        A page reaches it as ``self.storage``: ``self.storage.node("lessons:notes.md").read_text()``.
+        """
+        return self.server.storage
 
     async def __call__(self, scope, receive, send):
         # Kajenn removes the mount before dispatch. Its routed request would

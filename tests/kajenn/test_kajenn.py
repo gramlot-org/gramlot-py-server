@@ -198,7 +198,7 @@ async def test_mount_companions_and_content_security_policy(tmp_path):
         "    def main(self, root): root.h1('Styled')\n"
     )
     (pages / "index.css").write_text("h1 { color: red; }")
-    (pages / "index_aux.js").write_text("export class Logic {}")
+    (pages / "index.js").write_text("export class Logic {}")
     (pages / "index.md").write_text("# Readme")
     (pages / "themes" / "theme.css").write_text("body { margin: 0; }")
     (tmp_path / "outside.css").write_text("secret")
@@ -220,10 +220,10 @@ async def test_mount_companions_and_content_security_policy(tmp_path):
         assert resources["css"] == [
             "/page/themes/gramlot-base/theme.css", "/page/themes/theme.css", "local.css", "/page/index.css"
         ]
-        assert resources["js"] == [{"url": "/page/index_aux.js", "group": None}]
+        assert resources["js"] == [{"url": "/page/index.js", "group": None}]
         for url, media_type in (("/themes/theme.css", "text/css"),
                                 ("/index.css", "text/css"),
-                                ("/index_aux.js", "text/javascript")):
+                                ("/index.js", "text/javascript")):
             response = await client.get(url)
             assert response.status_code == 200
             assert response.headers["content-type"].startswith(media_type)
@@ -584,3 +584,40 @@ def test_mount_path_is_the_kajenn_mount(tmp_path):
     assert Application(tmp_path, code="pages", mount="").mount_path == ""
     with pytest.raises(TypeError, match="mount_path"):
         Application(tmp_path, code="pages", mount="page", mount_path="/other")
+
+
+STORAGE_PAGE = """from gramlot import Page as BasePage, endpoint
+class Page(BasePage):
+    def main(self, root): root.h1('Storage')
+    @endpoint
+    def note(self, **kwargs):
+        return self.storage.node('lessons:notes/first.md').read_text()
+    @endpoint
+    def is_application(self, **kwargs):
+        return type(self.application).__name__
+"""
+
+
+@pytest.mark.asyncio
+async def test_page_storage_is_the_storage_of_the_kajenn_server(tmp_path):
+    pages, lessons = tmp_path / "pages", tmp_path / "lessons"
+    (lessons / "notes").mkdir(parents=True)
+    pages.mkdir()
+    (pages / "index.py").write_text(STORAGE_PAGE)
+    (lessons / "notes" / "first.md").write_text("first note")
+
+    class Site(DefaultConfiguration):
+        def storage_mounts(self, section):
+            super().storage_mounts(section)
+            section.local(name="lessons", base_path=str(lessons))
+
+        def applications_section(self, cfg):
+            cfg.applications().application(
+                code="pages", mount="page", app_class=Application, pages=pages).request(body="raw")
+
+    async with client_for(AsgiServer(config=Site)) as client:
+        opened = page_id_of(await client.get("/"))
+        for name, value in (("note", "first note"), ("is_application", "Application")):
+            response = await client.post("/gramlot/rpc", content=envelope(opened, name, content_type="data"),
+                                         headers=RPC_HEADERS)
+            assert json.loads(response.text)["value"] == value

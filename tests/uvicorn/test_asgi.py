@@ -188,7 +188,7 @@ async def test_companions_and_page_css_below_the_pages_folder(tmp_path):
     (pages / "themes").mkdir(parents=True)
     (pages / "index.py").write_text(MOUNTED_PAGE.replace("'/theme.css'", "'/themes/theme.css'"))
     (pages / "index.css").write_text("h1 { color: red; }")
-    (pages / "index_aux.js").write_text("export class Logic {}")
+    (pages / "index.js").write_text("export class Logic {}")
     (pages / "index.md").write_text("# Readme")
     (pages / "themes" / "theme.css").write_text("body { margin: 0; }")
     (tmp_path / "outside.css").write_text("secret")
@@ -202,16 +202,16 @@ async def test_companions_and_page_css_below_the_pages_folder(tmp_path):
             "/py/themes/gramlot-base/theme.css", "/py/themes/theme.css", "local.css",
             "https://cdn.example/remote.css", "/py/index.css"
         ]
-        assert resources["js"] == [{"url": "/py/index_aux.js", "group": None}]
+        assert resources["js"] == [{"url": "/py/index.js", "group": None}]
         for url, media_type in (("/py/themes/theme.css", "text/css"),
                                 ("/py/index.css", "text/css"),
-                                ("/py/index_aux.js", "text/javascript")):
+                                ("/py/index.js", "text/javascript")):
             response = await client.get(url)
             assert response.status_code == 200
             assert response.headers["content-type"].startswith(media_type)
             head = await client.head(url)
             assert head.status_code == 200 and head.content == b""
-        assert (await client.get("/py/index_aux.js")).text == "export class Logic {}"
+        assert (await client.get("/py/index.js")).text == "export class Logic {}"
         for path in ("/py/index.py", "/py/index.md", "/py/missing.css", "/py/escape.css"):
             assert (await client.get(path)).status_code == 404
         assert (await client.post("/py/index.css")).status_code == 405

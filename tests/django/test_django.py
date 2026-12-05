@@ -142,7 +142,7 @@ def test_mount_path_companions_and_content_security_policy(tmp_path):
         "    def main(self, root): root.h1('Styled')\n"
     )
     (pages / "index.css").write_text("h1 { color: red; }")
-    (pages / "index_aux.js").write_text("export class Logic {}")
+    (pages / "index.js").write_text("export class Logic {}")
     (pages / "index.md").write_text("# Readme")
     (pages / "themes" / "theme.css").write_text("body { margin: 0; }")
     (tmp_path / "outside.css").write_text("secret")
@@ -161,10 +161,10 @@ def test_mount_path_companions_and_content_security_policy(tmp_path):
     assert argument["resources"]["css"] == [
         "/hello/themes/gramlot-base/theme.css", "/hello/themes/theme.css", "local.css", "/hello/index.css"
     ]
-    assert argument["resources"]["js"] == [{"url": "/hello/index_aux.js", "group": None}]
+    assert argument["resources"]["js"] == [{"url": "/hello/index.js", "group": None}]
     for url, media_type in (("/hello/themes/theme.css", "text/css"),
                             ("/hello/index.css", "text/css"),
-                            ("/hello/index_aux.js", "text/javascript")):
+                            ("/hello/index.js", "text/javascript")):
         response = client.get(url)
         assert response.status_code == 200
         assert response["Content-Type"].startswith(media_type)

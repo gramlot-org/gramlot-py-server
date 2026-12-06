@@ -53,7 +53,7 @@ def test_release_preview_mounts_mobile_without_private_pages(tmp_path, monkeypat
     assert '/mobile-application/private.p8' not in resources
     assert (root / 'mobile-application/app.py').exists()
     assert not (root / 'mobile-application/push.py').exists()
-    for path in ('80-database/01-customers', '81-asqueel/01-state_customers', '82-grid-database/01-customers', '82-grid-database/02-invoice_rows', '92-chat/01-echo'):
+    for path in ('80-database/01-customers', '81-asqueel/01-state_customers', '82-grid-database/01-customers', '82-grid-database/02-invoice_rows'):
         assert (root / f'pages/{path}.py').exists()
     assert (root / 'pages/83-selection-trials/02-jsonl.py').exists() is selection_trials
     for path in ('01-json', '03-websocket-rpc'):

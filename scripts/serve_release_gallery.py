@@ -29,7 +29,7 @@ def prepare_gallery(root, database, modules=None, *, selection_trials=False, cac
     if cached_trial:
         catalogs.append((EXAMPLES / 'base/cached-trial-catalog.json', EXAMPLES / 'base/pages'))
     catalogs += [(EXAMPLES / 'trials' / name / 'catalog.json', EXAMPLES / 'trials' / name / 'pages')
-                 for name in ('page_store', 'kajenn_db', 'chat_base')]
+                 for name in ('kajenn_db',)]
     registrations = []
     if modules is not None:
         modules = Path(modules).resolve()

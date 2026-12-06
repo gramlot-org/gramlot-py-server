@@ -39,8 +39,9 @@ class Pages(base.Adapter):
 
     server_class = _FlaskFileServer
 
-    def __init__(self, pages: str | Path, **options) -> None:
+    def __init__(self, pages: str | Path, *, code: str | None = None, **options) -> None:
         super().__init__(pages, **options)
+        self.code = code
         self.finalizer = self.close_at_exit()
 
     def blueprint(self) -> Blueprint:
@@ -85,7 +86,10 @@ class Pages(base.Adapter):
 def mount_pages(app, pages: str | Path, **options) -> Pages:
     """Mount the bounded Gramlot page protocol on an existing Flask app."""
 
-    integration = Pages(pages, **options)
+    return _mount(app, Pages(pages, **options))
+
+
+def _mount(app, integration: Pages) -> Pages:
     app.register_blueprint(integration.blueprint())
     app.extensions.setdefault("gramlot_pages", {})[integration.mount_path] = integration
     return integration
@@ -98,10 +102,26 @@ def serve(pages: str | Path, *, host: str = "127.0.0.1", port: int = 8000, **opt
     app.run(host=host, port=port)
 
 
+def create_site(applications) -> Flask:
+    """Create the Flask app of a site: several applications in one process.
+
+    ``applications`` are the declarations of ``base.site_applications``. ``app_class`` is a subclass of
+    ``Pages``. ``app.extensions["gramlot_pages"]`` gives the ``Pages`` of each mount path."""
+    app = Flask(__name__)
+    for integration in base.site_applications(applications, Pages):
+        _mount(app, integration)
+    return app
+
+
+def serve_site(applications, *, host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Serve the site of ``applications`` with the Flask development server until it stops."""
+    create_site(applications).run(host=host, port=port)
+
+
 def commands(verbs) -> None:
     """The verbs of ``gramlot flask``: an entry point of ``gramlot_py_server.commands``."""
     add_new(verbs, "flask", start="flask --app app run --port 8000", url="http://127.0.0.1:8000/")
     add_gallery(verbs, "flask", serve)
 
 
-__all__ = ["Pages", "mount_pages"]
+__all__ = ["Pages", "create_site", "mount_pages", "serve_site"]

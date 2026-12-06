@@ -174,3 +174,38 @@ def test_the_adapter_is_the_application_of_its_pages_and_has_a_storage(adapter, 
     assert isinstance(adapter.storage, Storage)
     assert adapter.storage is adapter.storage
     assert adapter.storage is not base.Adapter(tmp_path).storage
+
+
+class _Named(base.Adapter):
+    def __init__(self, pages, *, code=None, **options):
+        super().__init__(pages, **options)
+        self.code = code
+
+
+def test_site_applications_builds_the_applications_with_the_longest_mount_first(tmp_path):
+    class Labelled(_Named):
+        def __init__(self, pages, *, label, **options):
+            super().__init__(pages, **options)
+            self.label = label
+
+    built = base.site_applications([
+        {"code": "start", "mount": "", "pages": tmp_path, "page_ttl": 60},
+        {"code": "gallery", "pages": tmp_path},
+        {"code": "tutorial", "mount": "/gallery/tutorial/", "pages": tmp_path, "app_class": Labelled, "label": "x"},
+    ], _Named)
+    assert [(application.code, application.mount_path) for application in built] == [
+        ("tutorial", "/gallery/tutorial"), ("gallery", "/gallery"), ("start", "")]
+    assert type(built[0]) is Labelled and built[0].label == "x"
+    assert type(built[1]) is _Named and type(built[2]) is _Named
+    assert built[0].storage is not built[1].storage
+
+
+def test_site_applications_refuses_a_mount_of_two_applications_and_a_class_of_another_adapter(tmp_path):
+    with pytest.raises(ValueError, match="More than one application has the mount '/gallery'"):
+        base.site_applications([{"code": "gallery", "pages": tmp_path},
+                                {"code": "other", "mount": "gallery", "pages": tmp_path}], _Named)
+    with pytest.raises(ValueError, match="More than one application has the mount '/'"):
+        base.site_applications([{"code": "a", "mount": "", "pages": tmp_path},
+                                {"code": "b", "mount": "/", "pages": tmp_path}], _Named)
+    with pytest.raises(TypeError, match="The app_class of 'gallery' must be a subclass of _Named"):
+        base.site_applications([{"code": "gallery", "pages": tmp_path, "app_class": base.Adapter}], _Named)

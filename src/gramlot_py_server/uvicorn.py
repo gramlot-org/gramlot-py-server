@@ -105,11 +105,13 @@ class Application(_AsgiUploadAdapter):
 
     server_class = _UvicornFileServer
 
-    def __init__(self, pages: str | Path, *, websocket: bool = False, identity_provider=None, **options: Any) -> None:
+    def __init__(self, pages: str | Path, *, code: str | None = None, websocket: bool = False,
+                 identity_provider=None, **options: Any) -> None:
         if identity_provider is not None and not callable(identity_provider):
             raise TypeError("identity_provider must be callable or None")
         self.identity_provider = identity_provider
         super().__init__(pages, **options)
+        self.code = code
         self._init_uploads()
         self._store_channel = _StoreChannel(self.gramlot_server, self.gramlot_server._invoke_store)
         self._terminal_channel = _TerminalChannel(self.gramlot_server)
@@ -168,13 +170,19 @@ class Application(_AsgiUploadAdapter):
         while True:
             event = await receive()
             if event["type"] == "lifespan.startup":
-                self._start_uploads()
+                self._lifespan_startup()
                 await send({"type": "lifespan.startup.complete"})
             elif event["type"] == "lifespan.shutdown":
-                await self._stop_uploads()
-                self.shutdown()
+                await self._lifespan_shutdown()
                 await send({"type": "lifespan.shutdown.complete"})
                 return
+
+    def _lifespan_startup(self) -> None:
+        self._start_uploads()
+
+    async def _lifespan_shutdown(self) -> None:
+        await self._stop_uploads()
+        self.shutdown()
 
     async def _identity(self, scope):
         if self.identity_provider is None:
@@ -194,6 +202,45 @@ class Application(_AsgiUploadAdapter):
                 return bytes(body)
 
 
+class Site:
+    """An ASGI application that serves several ``Application``, each below its ``mount_path``.
+
+    ``applications`` are in the order of ``base.site_applications``: the longest mount first. A request
+    goes to the first application whose mount is the start of its path. A path below no mount goes to
+    the last application, which answers 404. The ``lifespan`` events reach every application.
+    """
+
+    def __init__(self, applications) -> None:
+        self.applications = list(applications)
+
+    def application_of(self, path: str) -> Application:
+        """The application that serves the request path ``path``."""
+        for application in self.applications:
+            mount = application.mount_path
+            if not mount or path == mount or path.startswith(mount + "/"):
+                return application
+        return self.applications[-1]
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") == "lifespan":
+            await self._lifespan(receive, send)
+            return
+        await self.application_of(scope.get("path", "/"))(scope, receive, send)
+
+    async def _lifespan(self, receive, send) -> None:
+        while True:
+            event = await receive()
+            if event["type"] == "lifespan.startup":
+                for application in self.applications:
+                    application._lifespan_startup()
+                await send({"type": "lifespan.startup.complete"})
+            elif event["type"] == "lifespan.shutdown":
+                for application in self.applications:
+                    await application._lifespan_shutdown()
+                await send({"type": "lifespan.shutdown.complete"})
+                return
+
+
 def create_application(pages: str | Path, **options: Any) -> Application:
     """Create a generic ASGI application for Uvicorn or another ASGI server."""
 
@@ -207,10 +254,25 @@ def serve(pages: str | Path, *, host: str = "127.0.0.1", port: int = 8000, **opt
     uvicorn.run(create_application(pages, **options), host=host, port=port)
 
 
+def create_site(applications) -> Site:
+    """Create the ASGI application of a site: several applications in one process.
+
+    ``applications`` are the declarations of ``base.site_applications``. ``app_class`` is a subclass of
+    ``Application``."""
+    return Site(base.site_applications(applications, Application))
+
+
+def serve_site(applications, *, host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Serve the site of ``applications`` with Uvicorn until it stops. See ``create_site``."""
+    import uvicorn
+
+    uvicorn.run(create_site(applications), host=host, port=port)
+
+
 def commands(verbs) -> None:
     """The verbs of ``gramlot uvicorn``: an entry point of ``gramlot_py_server.commands``."""
     add_new(verbs, "uvicorn", start="uvicorn app:application", url="http://127.0.0.1:8000/")
     add_gallery(verbs, "uvicorn", serve)
 
 
-__all__ = ["Application", "create_application"]
+__all__ = ["Application", "Site", "create_application", "create_site", "serve_site"]

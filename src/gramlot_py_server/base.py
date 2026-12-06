@@ -100,6 +100,39 @@ class Reply:
     headers: tuple[tuple[str, str], ...]
 
 
+def site_applications(applications: Any, adapter_class: type) -> list[Any]:
+    """Build the applications of a site from their declarations; return them, the longest mount first.
+
+    A site is several applications in one process, each with its pages folder and its mount. A
+    declaration is a mapping with the keys of an application of a Kajenn site recipe:
+
+    - ``code``: the name of the application in the site;
+    - ``pages``: the pages folder;
+    - ``mount``: the prefix of the URLs of the application. ``""`` is the site root. Without ``mount``
+      the prefix is the ``code``;
+    - ``app_class``: a subclass of ``adapter_class``. Without it the application is an ``adapter_class``.
+
+    Each other key is an option of the adapter. ``adapter_class`` takes ``code``: the adapters of
+    Uvicorn, Django, Flask and FastAPI do. The longest mount comes first: a framework that tries
+    its routes in order finds ``/gallery/…`` before the application of the site root.
+    """
+    built = []
+    for declaration in applications:
+        options = dict(declaration)
+        code = options.pop("code")
+        mount = options.pop("mount", None)
+        app_class = options.pop("app_class", adapter_class)
+        if not issubclass(app_class, adapter_class):
+            raise TypeError(f"The app_class of {code!r} must be a subclass of {adapter_class.__name__}")
+        built.append(app_class(options.pop("pages"), code=code,
+                               mount_path=code if mount is None else mount, **options))
+    mounts = [application.mount_path for application in built]
+    for mount in mounts:
+        if mounts.count(mount) > 1:
+            raise ValueError(f"More than one application has the mount {mount or '/'!r}")
+    return sorted(built, key=lambda application: len(application.mount_path), reverse=True)
+
+
 def stored(data: bytes) -> Callable[[], Awaitable[bytes]]:
     """The ``Request.body`` of a framework that has already read the body as ``data``."""
 
@@ -165,7 +198,8 @@ class Adapter:
     their URL and are served with ``Cache-Control: public, max-age=31536000, immutable``.
 
     The adapter is the ``application`` of its pages: ``Page.application`` gives the adapter and
-    ``Page.storage`` gives ``storage``.
+    ``Page.storage`` gives ``storage``. Each adapter has ``code``: the name of the application in its
+    site, or ``None`` for an application with no site. See ``site_applications``.
     """
 
     METHODS = ("GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS")

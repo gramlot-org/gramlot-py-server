@@ -51,8 +51,9 @@ class Pages(base.Adapter):
 
     server_class = _DjangoFileServer
 
-    def __init__(self, pages: str | Path, **options) -> None:
+    def __init__(self, pages: str | Path, *, code: str | None = None, **options) -> None:
         super().__init__(pages, **options)
+        self.code = code
         self.finalizer = self.close_at_exit()
         # Exempt from CSRF so that a POST answers 405 here, not 403 from the middleware.
         self.urls = [
@@ -106,12 +107,28 @@ class _URLconf:
         self.urlpatterns = urlpatterns
 
 
-def serve(pages: str | Path, *, host: str = "127.0.0.1", port: int = 8000, **options) -> None:
-    """Serve ``pages`` with the Django development server until it stops.
+class Site:
+    """The applications of a site and their URL patterns: several applications in one process.
 
-    Django is configured here with the URLconf of one ``Pages``: the process must
-    not have configured it before.
+    ``applications`` are in the order of ``base.site_applications``: the longest mount first. The object
+    is a URLconf: use it as ``ROOT_URLCONF``, or add its ``urlpatterns`` to those of the project.
     """
+
+    def __init__(self, applications) -> None:
+        self.applications = list(applications)
+        self.urlpatterns = [pattern for application in self.applications for pattern in application.urlpatterns]
+
+
+def create_site(applications) -> Site:
+    """Create the URLconf of a site: several applications in one process.
+
+    ``applications`` are the declarations of ``base.site_applications``. ``app_class`` is a subclass of
+    ``Pages``."""
+    return Site(base.site_applications(applications, Pages))
+
+
+def _runserver(urlconf, host: str, port: int) -> None:
+    """Configure Django with ``urlconf`` and run its development server until it stops."""
     import django
     from django.conf import settings
     from django.core.management import call_command
@@ -119,11 +136,29 @@ def serve(pages: str | Path, *, host: str = "127.0.0.1", port: int = 8000, **opt
     settings.configure(
         SECRET_KEY=token_urlsafe(32),
         ALLOWED_HOSTS=["127.0.0.1", "localhost", host],
-        ROOT_URLCONF=_URLconf(Pages(pages, **options).urlpatterns),
+        ROOT_URLCONF=urlconf,
         MIDDLEWARE=["django.middleware.csrf.CsrfViewMiddleware"],
     )
     django.setup()
     call_command("runserver", f"{host}:{port}", use_reloader=False)
+
+
+def serve(pages: str | Path, *, host: str = "127.0.0.1", port: int = 8000, **options) -> None:
+    """Serve ``pages`` with the Django development server until it stops.
+
+    Django is configured here with the URLconf of one ``Pages``: the process must
+    not have configured it before.
+    """
+    _runserver(_URLconf(Pages(pages, **options).urlpatterns), host, port)
+
+
+def serve_site(applications, *, host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Serve the site of ``applications`` with the Django development server until it stops.
+
+    Django is configured here with the URLconf of the site: the process must not have configured it
+    before. See ``create_site``.
+    """
+    _runserver(create_site(applications), host, port)
 
 
 def commands(verbs) -> None:
@@ -132,4 +167,4 @@ def commands(verbs) -> None:
     add_gallery(verbs, "django", serve)
 
 
-__all__ = ["Pages"]
+__all__ = ["Pages", "Site", "create_site", "serve_site"]

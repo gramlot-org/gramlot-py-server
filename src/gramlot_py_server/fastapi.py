@@ -24,6 +24,10 @@ class Pages(base.Adapter):
     The HTTP rules, the same in every adapter, are those of ``gramlot_py_server.base``.
     """
 
+    def __init__(self, pages: str | Path, *, code: str | None = None, **options) -> None:
+        super().__init__(pages, **options)
+        self.code = code
+
     def mount(self, app: FastAPI) -> None:
         """Include the routes and register ``shutdown``. Every method of every URL reaches
         ``route``, which answers 405; the routes stay out of the OpenAPI schema."""
@@ -90,10 +94,30 @@ def serve(pages: str | Path, *, host: str = "127.0.0.1", port: int = 8000, **opt
     uvicorn.run(Application(pages, **options), host=host, port=port)
 
 
+def create_site(applications) -> FastAPI:
+    """Create the FastAPI app of a site: several applications in one process.
+
+    ``applications`` are the declarations of ``base.site_applications``. ``app_class`` is a subclass of
+    ``Pages``. ``app.state.gramlot_pages`` gives the ``Pages`` of each mount path."""
+    app = FastAPI()
+    app.state.gramlot_pages = {}
+    for integration in base.site_applications(applications, Pages):
+        integration.mount(app)
+        app.state.gramlot_pages[integration.mount_path] = integration
+    return app
+
+
+def serve_site(applications, *, host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Serve the site of ``applications`` under Uvicorn until it stops. See ``create_site``."""
+    import uvicorn
+
+    uvicorn.run(create_site(applications), host=host, port=port)
+
+
 def commands(verbs) -> None:
     """The verbs of ``gramlot fastapi``: an entry point of ``gramlot_py_server.commands``."""
     add_new(verbs, "fastapi", start="uvicorn app:app", url="http://127.0.0.1:8000/")
     add_gallery(verbs, "fastapi", serve)
 
 
-__all__ = ["Application", "Pages", "mount_pages"]
+__all__ = ["Application", "Pages", "create_site", "mount_pages", "serve_site"]

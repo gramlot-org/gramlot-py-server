@@ -13,8 +13,10 @@ from gallery_checks import check_index_main, expected, gallery_collections, page
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
                         check_owner_cookie, check_refusal, rules_pages)
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
-from gramlot_py_server.django import Pages
+from gramlot_py_server.django import Pages, Site, create_site
 from rpc_checks import envelope, rpc_outcome, rpc_source
+from site_checks import (SITE_URLS, check_site_applications, check_site_calls, check_site_pages,
+                         site_calls, site_declarations)
 from storage_checks import STORAGE_CALLS, add_lessons, check_storage, storage_folders
 
 if not settings.configured:
@@ -379,3 +381,20 @@ def test_page_storage_is_the_storage_of_the_adapter(tmp_path):
                            content_type="application/json").content.decode()
                for name, params in STORAGE_CALLS]
     check_storage(answers, lessons, "Pages")
+
+
+def test_a_site_serves_several_applications_in_one_process(tmp_path):
+    site = create_site(site_declarations(tmp_path, Pages))
+    assert isinstance(site, Site)
+    check_site_applications(site.applications, tmp_path, Pages)
+    global urlpatterns
+    urlpatterns = site.urlpatterns
+    clear_url_caches()
+    client = Client(enforce_csrf_checks=True)
+    answers = []
+    for url in SITE_URLS:
+        response = client.get(url)
+        answers.append((response.status_code, response.content.decode(), response.headers.get("Location")))
+    check_site_pages(answers)
+    check_site_calls([client.post(url, body, content_type="application/json").content.decode()
+                      for url, body in site_calls(answers)])

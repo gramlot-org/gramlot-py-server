@@ -11,8 +11,10 @@ from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL
                         check_owner_cookie, check_refusal, rules_pages)
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
 from rpc_checks import RPC_HEADERS, envelope, rpc_outcome, rpc_source
+from site_checks import (SITE_URLS, check_site_applications, check_site_calls, check_site_pages,
+                         site_calls, site_declarations)
 from storage_checks import STORAGE_CALLS, add_lessons, check_storage, storage_folders
-from gramlot_py_server.uvicorn import Application, create_application
+from gramlot_py_server.uvicorn import Application, Site, create_application, create_site
 
 
 STRICT_CSP = "script-src 'nonce-{nonce}'; object-src 'none'; base-uri 'none'"
@@ -474,3 +476,38 @@ async def test_page_storage_is_the_storage_of_the_application(tmp_path):
                                       content=envelope(opened, name, params, content_type="data"))).text
                    for name, params in STORAGE_CALLS]
     check_storage(answers, lessons, "Application")
+
+
+@pytest.mark.asyncio
+async def test_a_site_serves_several_applications_in_one_process(tmp_path):
+    site = create_site(site_declarations(tmp_path, Application))
+    assert isinstance(site, Site)
+    check_site_applications(site.applications, tmp_path, Application)
+    transport = httpx.ASGITransport(app=site)
+    async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
+        answers = []
+        for url in SITE_URLS:
+            response = await client.get(url)
+            answers.append((response.status_code, response.text, response.headers.get('location')))
+        check_site_pages(answers)
+        check_site_calls([(await client.post(url, headers=RPC_HEADERS, content=body)).text
+                          for url, body in site_calls(answers)])
+
+
+@pytest.mark.asyncio
+async def test_the_lifespan_of_a_site_reaches_every_application(tmp_path):
+    site = create_site(site_declarations(tmp_path, Application))
+    events = iter([{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}])
+    sent = []
+
+    async def receive():
+        return next(events)
+
+    async def send(event):
+        if event["type"] == "lifespan.startup.complete":
+            assert all(application._upload_sweeper is not None for application in site.applications)
+        sent.append(event["type"])
+
+    await site({"type": "lifespan"}, receive, send)
+    assert sent == ["lifespan.startup.complete", "lifespan.shutdown.complete"]
+    assert all(application._upload_sweeper is None for application in site.applications)

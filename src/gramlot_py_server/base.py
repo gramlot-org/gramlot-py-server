@@ -285,6 +285,8 @@ class Adapter:
             return await self.manifest(request)
         if path == server.markdown_url:
             return await self.send_revalidated(request, runtime_asset("gramlot-markdown.js"), JAVASCRIPT)
+        if path == server.inspector_url:
+            return await self.send_revalidated(request, runtime_asset("gramlot-tools-inspector.js"), JAVASCRIPT)
         if path == server.runtime_url:
             return await self.send_revalidated(request, runtime_asset(), JAVASCRIPT)
         theme = server.theme_file(path)

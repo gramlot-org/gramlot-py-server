@@ -440,3 +440,22 @@ async def test_shared_markdown_asset_is_mapped_and_served_under_mount(tmp_path):
         head = await client.head(url)
         assert head.status_code == 200 and head.content == b''
         assert (await client.post(url)).status_code == 405
+
+
+@pytest.mark.asyncio
+async def test_inspector_asset_is_mapped_and_served_under_mount(tmp_path):
+    """``gramlot.dev.openInspector`` loads the optional inspector from the URL of the import map."""
+    (tmp_path / 'index.py').write_text(PAGE)
+    app = create_application(tmp_path, mount_path='/py')
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
+        html = (await client.get('/py/')).text
+        imports = json.loads(re.search(r'<script type="importmap"[^>]*>(.*?)</script>', html).group(1))['imports']
+        url = '/py/assets/gramlot-tools-inspector.js'
+        assert imports['@gramlot/gramlot/tools/inspector'] == url
+        response = await client.get(url)
+        assert response.status_code == 200
+        assert response.headers['content-type'].startswith('text/javascript')
+        assert response.headers['cache-control'] == 'no-cache'
+        assert 'gramlot-tools-inspector' in response.text
+        assert (await client.post(url)).status_code == 405

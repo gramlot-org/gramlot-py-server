@@ -226,3 +226,14 @@ JavaScript media type, `no-cache`, `ETag` and `Last-Modified`. The bootstrap
 import map includes the mount prefix. The parser is fetched on first use, not because a collection is
 available. Deploy the corresponding wheel resources and collection artifacts
 together; no CDN fallback is used.
+
+
+<a id="gp-110-100"></a>
+## 100 · Optional inspector resource
+
+Block ID: **GP-110-100**.
+
+The core's `inspector_url` is the sibling `gramlot-tools-inspector.js` of `runtime_url`.
+The shared adapter serves this packaged resource through `send_revalidated`, as the
+Markdown resource. The bootstrap import map names it as `@gramlot/gramlot/tools/inspector`,
+with the mount prefix. A page fetches it when it calls `gramlot.dev.openInspector()`.

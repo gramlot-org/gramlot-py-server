@@ -244,3 +244,51 @@ If the task raises, the server logs the traceback and closes the page; the
 browser channel fails. Uvicorn and Kajenn run the task. Flask and Django run
 each request in its own event loop: they refuse to open a page whose PageStore
 defines `on_startup` and keep serving PageStores without it.
+
+
+<a id="gp-010-055"></a>
+## 055 · The application and the storage of a page
+
+Block ID: **GP-010-055**.
+
+A page has `self.application`: the adapter that serves it. On Uvicorn it is the
+`Application`. On Django, Flask and FastAPI it is the `Pages` object. On Kajenn it is
+the Kajenn application.
+
+`self.storage` gives the storage of the application. A storage gives names to folders.
+The name of a folder is a mount. The storage has three methods, the same on the five
+adapters:
+
+| Method | Result |
+|---|---|
+| `add_mount({"name": name, "protocol": "local", "base_path": folder})` | adds the mount `name` for `folder` |
+| `has_mount(name)` | `True` when the storage has the mount `name` |
+| `node("<mount>:<path>")` | the file `path` below the folder of the mount |
+
+```python
+application.storage.add_mount({"name": "lessons", "protocol": "local", "base_path": "/srv/lessons"})
+```
+
+```python
+class Page(BasePage):
+    @endpoint
+    def note(self, **kwargs):
+        return self.storage.node("lessons:notes/first.md").read_text()
+
+    @endpoint
+    def save(self, text=None, **kwargs):
+        self.storage.node("lessons:notes/first.md").write_text(text)
+```
+
+On Uvicorn, Django, Flask and FastAPI the storage is `gramlot_py_server.storage.Storage`.
+`node` returns a `pathlib.Path`: `exists`, `open`, `read_text`, `read_bytes`, `write_text`
+and `write_bytes` read and write the file. The storage has only local folders: another
+`protocol` raises `ValueError`. A path outside the folder of the mount raises `ValueError`.
+A mount that the storage does not have raises `LookupError`.
+
+On Kajenn the storage is the storage of the Kajenn server, with the mounts of the
+`storage` section of the site recipe. `node` returns a node of that storage. The node has
+the six methods above.
+
+The storage does not check who calls an endpoint. A page that writes a file decides
+which user can write it.

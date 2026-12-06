@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from gramlot_py_server import base
+from gramlot_py_server.storage import Storage
 
 
 @pytest.fixture
@@ -166,3 +167,10 @@ async def test_the_etag_is_computed_once_per_file_content(adapter, tmp_path, mon
     assert changed.status == 200 and changed.body == b"two!"
     assert dict(changed.headers)["ETag"] != etag
     assert computed == [b"one", b"two!"]
+
+
+def test_the_adapter_is_the_application_of_its_pages_and_has_a_storage(adapter, tmp_path):
+    assert adapter.gramlot_server.application is adapter
+    assert isinstance(adapter.storage, Storage)
+    assert adapter.storage is adapter.storage
+    assert adapter.storage is not base.Adapter(tmp_path).storage

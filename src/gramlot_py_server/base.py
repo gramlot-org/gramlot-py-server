@@ -18,6 +18,7 @@ write responses.
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import json
 import weakref
@@ -41,6 +42,7 @@ from gramlot.server import (
 )
 
 from .collection_resources import GramlotCollectionResources, _CollectionFileServer
+from .storage import Storage
 
 TEXT = "text/plain; charset=utf-8"
 JSON = "application/json"
@@ -161,6 +163,9 @@ class Adapter:
     than the file, answers 304 with no body. The ``ETag`` is computed once for each
     path, modification time and size. The collection files carry a content hash in
     their URL and are served with ``Cache-Control: public, max-age=31536000, immutable``.
+
+    The adapter is the ``application`` of its pages: ``Page.application`` gives the adapter and
+    ``Page.storage`` gives ``storage``.
     """
 
     METHODS = ("GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS")
@@ -208,11 +213,21 @@ class Adapter:
             reload=reload, collection_resources=self.collection_resources, library_source=library_source,
         )
         self.gramlot_server.initialize_collections()
+        self.gramlot_server.application = self
 
     @property
     def mount_path(self) -> str:
         """The mount prefix: ``/<segments>``, or ``""`` at the root."""
         return self._mount_path
+
+    @functools.cached_property
+    def storage(self) -> Storage:
+        """The storage of the adapter: local folders with a name, added with ``add_mount``.
+
+        A page reaches it as ``self.storage``: ``self.storage.node("lessons:notes.md").read_text()``.
+        The Kajenn adapter gives the storage of the Kajenn server in its place.
+        """
+        return Storage()
 
     def shutdown(self) -> None:
         """Forget every registered page: the adapter calls it when its framework stops."""

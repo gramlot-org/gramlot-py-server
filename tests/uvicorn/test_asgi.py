@@ -11,6 +11,7 @@ from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL
                         check_owner_cookie, check_refusal, rules_pages)
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
 from rpc_checks import RPC_HEADERS, envelope, rpc_outcome, rpc_source
+from storage_checks import STORAGE_CALLS, add_lessons, check_storage, storage_folders
 from gramlot_py_server.uvicorn import Application, create_application
 
 
@@ -459,3 +460,17 @@ async def test_inspector_asset_is_mapped_and_served_under_mount(tmp_path):
         assert response.headers['cache-control'] == 'no-cache'
         assert 'gramlot-tools-inspector' in response.text
         assert (await client.post(url)).status_code == 405
+
+
+@pytest.mark.asyncio
+async def test_page_storage_is_the_storage_of_the_application(tmp_path):
+    pages, lessons = storage_folders(tmp_path)
+    app = create_application(pages, mount_path='/py')
+    add_lessons(app, lessons)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
+        opened = re.search(r'"pageId":"([^"]+)"', (await client.get('/py/')).text).group(1)
+        answers = [(await client.post('/py/gramlot/rpc', headers=RPC_HEADERS,
+                                      content=envelope(opened, name, params, content_type="data"))).text
+                   for name, params in STORAGE_CALLS]
+    check_storage(answers, lessons, "Application")

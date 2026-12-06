@@ -11,6 +11,7 @@ from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
 from gramlot_py_server.fastapi import Application
 from rpc_checks import RPC_HEADERS, envelope, rpc_outcome, rpc_source
+from storage_checks import STORAGE_CALLS, add_lessons, check_storage, storage_folders
 
 PAGE = """from gramlot import Page as BasePage, source
 class Page(BasePage):
@@ -285,3 +286,15 @@ def test_http_rules_of_the_shared_base(tmp_path):
 def test_the_routes_stay_out_of_the_openapi_schema(tmp_path):
     folder, _ = rules_pages(tmp_path)
     assert Application(folder, mount_path="/nested").openapi()["paths"] == {}
+
+
+def test_page_storage_is_the_storage_of_the_adapter(tmp_path):
+    pages, lessons = storage_folders(tmp_path)
+    app = Application(pages, mount_path="/py")
+    add_lessons(app.gramlot_pages, lessons)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        opened = re.search(r'"pageId":"([^"]+)"', client.get("/py/").text).group(1)
+        answers = [client.post("/py/gramlot/rpc", headers=RPC_HEADERS,
+                               content=envelope(opened, name, params, content_type="data")).text
+                   for name, params in STORAGE_CALLS]
+    check_storage(answers, lessons, "Pages")

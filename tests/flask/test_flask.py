@@ -11,6 +11,7 @@ from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
 from gramlot_py_server.flask import mount_pages
 from rpc_checks import envelope, rpc_outcome, rpc_source
+from storage_checks import STORAGE_CALLS, add_lessons, check_storage, storage_folders
 
 PAGE = """from gramlot import Page as BasePage, source
 class Page(BasePage):
@@ -307,3 +308,15 @@ def test_a_page_store_with_on_startup_is_refused(tmp_path):
     with pytest.raises(RuntimeError, match="Uvicorn or Kajenn, not Flask"):
         asyncio.run(integration.gramlot_server.open_page("/", owner="owner"))
     assert integration.gramlot_server._pages == {}
+
+
+def test_page_storage_is_the_storage_of_the_adapter(tmp_path):
+    pages, lessons = storage_folders(tmp_path)
+    app = Flask(__name__)
+    add_lessons(mount_pages(app, pages, mount_path="/py"), lessons)
+    client = app.test_client()
+    opened = re.search(r'"pageId":"([^"]+)"', client.get("/py/").text).group(1)
+    answers = [client.post("/py/gramlot/rpc", data=envelope(opened, name, params, content_type="data"),
+                           content_type="application/json").text
+               for name, params in STORAGE_CALLS]
+    check_storage(answers, lessons, "Pages")

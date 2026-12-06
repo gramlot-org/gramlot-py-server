@@ -159,7 +159,6 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
             raise TypeError("mount_path is the mount of the Kajenn application: declare mount in the site recipe")
         super().__init__(pages, **options)
         self.gramlot_server._database_access = self
-        self.gramlot_server.application = self
         self._init_operations()
         self._init_uploads()
         self._store_channel = _StoreChannel(self.gramlot_server, self.gramlot_server._invoke, self._store_request)

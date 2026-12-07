@@ -277,7 +277,7 @@ def test_core_themes_below_the_mount_path(tmp_path):
 
 
 def test_gallery_under_the_mount_path(tmp_path):
-    folder, assets = staged(tmp_path, "django")
+    folder, assets = staged(tmp_path)
     integration = Pages(folder, mount_path="/py", assets=assets, collections=gallery_collections())
     global urlpatterns
     urlpatterns = integration.urlpatterns

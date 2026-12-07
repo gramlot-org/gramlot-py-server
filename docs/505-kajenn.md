@@ -75,8 +75,6 @@ profile. Without `--port`, Kajenn binds this configuration to a free port
 and the server log prints it. The test `tests/kajenn/test_kajenn_project.py`
 creates the project and serves it through a Kajenn `AsgiServer`.
 
-`gramlot kajenn gallery` serves the example gallery with this adapter.
-
 <a id="gp-505-015"></a>
 
 ## 015 · Mounting and options
@@ -169,7 +167,7 @@ Module functions, outside `__all__`:
 - `serve(pages, *, host="127.0.0.1", port=8000, mount_path="", **options)`:
   declares an `Application` with the Kajenn mount `mount_path` in a Kajenn site
   and serves it; an empty `mount_path` puts it at the site root.
-- `commands(verbs)`: adds the verbs `new` and `gallery` of `gramlot kajenn`, an
+- `commands(verbs)`: adds the verb `new` of `gramlot kajenn`, an
   entry point of `gramlot_py_server.commands` ([The gramlot command](020-command.md)).
 
 `Application(pages, *, page_ttl=1800, max_pages=1000,
@@ -373,14 +371,10 @@ is resolved at the handshake, as in Kajenn's own WebSocket service. An owner coo
 alone does not authenticate a user. Kajenn's required application handshake cookie,
 when configured, must also be present.
 
-The WebSocket option is off by default. For the PageStore lessons:
-
-```sh
-gramlot kajenn gallery --mount /py --websocket --catalog /path/to/catalog.json /path/to/pages
-```
-
-Use the catalogue and pages from `gramlot_examples/advanced_gallery` in the
-installed examples package. That catalogue is the common catalogue of the
+The WebSocket option is off by default. For the PageStore lessons, give the
+catalogue and pages from `gramlot_examples/advanced_gallery` in the installed
+examples package to `gramlot_py_server.gallery.stage`. Then serve the staged
+pages with `websocket=True`. That catalogue is the common catalogue of the
 Advanced gallery: it replaces the ordinary gallery catalogue. The
 same channel contract is tested on Uvicorn and Kajenn; real-browser tests cover
 nested iframe/popup routing, publication metadata and recursive closure. Stores

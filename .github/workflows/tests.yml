@@ -67,7 +67,7 @@ jobs:
       - run: python -m pytest -q tests/test_*.py
 
   browser:
-    # Required: the five adapters under a mount path and the gallery of each environment, in Chromium.
+    # Required: the five adapters under a mount path, in Chromium.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -91,11 +91,9 @@ jobs:
           node scripts/verify_page_store.mjs kajenn "$(command -v python)" "$PLAYWRIGHT_ENTRY" chromium
       - name: Kajenn Asqueel SQLite customer gallery
         run: node scripts/verify_kajenn_db_gallery.mjs "$(command -v python)" "$PLAYWRIGHT_ENTRY" chromium
-      - name: Gallery of every environment
-        run: node scripts/verify_gallery_browser.mjs "$(command -v python)" "$PLAYWRIGHT_ENTRY" chromium
 
   install:
-    # Required: gramlot <environment> new and gallery from a clean install of the built wheel.
+    # Required: gramlot <environment> new from a clean install of the built wheel.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -118,7 +116,7 @@ jobs:
         run: |
           python -m pip install build
           python -m build --wheel -o dist .
-      - name: New project and gallery from a clean install
+      - name: New project from a clean install
         run: python scripts/verify_install.py ${{ matrix.framework }} dist/gramlot_py_server-*.whl "$PLAYWRIGHT_ENTRY" chromium
 
   core-main:

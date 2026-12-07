@@ -10,7 +10,6 @@ from flask import Blueprint, Flask, Response, request
 
 from gramlot_py_server import base
 from gramlot_py_server.collection_resources import _CollectionFileServer
-from gramlot_py_server.gallery import add_gallery
 from gramlot_py_server.scaffold import add_new
 
 
@@ -121,7 +120,6 @@ def serve_site(applications, *, host: str = "127.0.0.1", port: int = 8000) -> No
 def commands(verbs) -> None:
     """The verbs of ``gramlot flask``: an entry point of ``gramlot_py_server.commands``."""
     add_new(verbs, "flask", start="flask --app app run --port 8000", url="http://127.0.0.1:8000/")
-    add_gallery(verbs, "flask", serve)
 
 
 __all__ = ["Pages", "create_site", "mount_pages", "serve_site"]

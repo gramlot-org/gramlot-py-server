@@ -6,7 +6,7 @@ Derived from a guide of the archived gramlot-uvicorn repository.
 
 [Paired view](../docs_llm/005-introduction.md).
 
-Start with [the command](020-command.md) to run a gallery or create a project,
+Start with [the command](020-command.md) to create a project,
 then [the Uvicorn tutorial](105-tutorial.md), or the guide for your existing web
 framework. Use [configuration](110-configuration.md) and
 [deployment](115-deployment.md) after the first page works.
@@ -67,7 +67,7 @@ with the extra of the same name, which installs its framework:
 | `flask` | `gramlot_py_server.flask` | `Pages`, `mount_pages(app, pages, **options)`, `create_site`, `serve_site` | [Flask](305-flask.md) |
 | `fastapi` | `gramlot_py_server.fastapi` | `Pages`, `mount_pages(app, pages, **options)`, `Application`, `create_site`, `serve_site` | [FastAPI](405-fastapi.md) |
 | `kajenn` | `gramlot_py_server.kajenn` | `Application`, a Kajenn `RoutedApplication` | [Kajenn](505-kajenn.md) |
-| `gallery` | `gramlot_py_server.gallery` | `gramlot <environment> gallery`; installs `gramlot-examples` | [The gramlot command](020-command.md) |
+| `gallery` | `gramlot_py_server.gallery` | `stage`; installs `gramlot-examples`, which `stage` needs | [Hosting a separate gallery module](025-gallery-modules.md) |
 
 ```sh
 python -m pip install "gramlot-py-server[flask]"
@@ -80,8 +80,7 @@ application, and the extra `uvicorn` installs the server that runs it. The
 extras `test` and `docs` install the test suite and the documentation build.
 
 The package installs the command `gramlot <environment> <verb>`:
-`gramlot django new my-site` writes the quick start project of a framework,
-`gramlot django gallery` serves the example gallery with its adapter. See
+`gramlot django new my-site` writes the quick start project of a framework. See
 [The gramlot command](020-command.md).
 
 <a id="gp-005-015"></a>

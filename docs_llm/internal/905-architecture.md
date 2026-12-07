@@ -19,7 +19,7 @@ arrives with the extra of the same name. `kajenn.py` also imports
 `genro_routes` and `genro_toolbox`, which the extra `kajenn` declares. `uvicorn.py` imports no framework: it
 is a plain ASGI callable, and the extra `uvicorn` installs only the server that
 runs it. An adapter module imports no other adapter module; it imports
-`scaffold` and `gallery` of the package for its verbs (section 020).
+`scaffold` of the package for its verb (section 020).
 
 `base.py` holds the HTTP contract that the five modules share, written once on
 top of the common API of the core (`decode_body`, `call`, `close`,
@@ -126,17 +126,15 @@ becomes the message that names the extra. Each verb sets `run` on its parser.
 - `scaffold.py`: `add_new` and `new_project`. The project is the copy of
   `templates/<environment>/` and `templates/pages/`, the README quick start;
   `tests/test_readme.py` compares them.
-- `gallery/__init__.py`: `add_gallery`, `stage` and `run_gallery`. `stage`
-  writes the pages of GE-010 section 025 of `gramlot-examples` into a temporary
-  folder and returns the `assets` of `build_gallery` with each logic module as
-  JavaScript. `gallery/<environment>/` holds the catalogue of each environment;
-  its page and module are copies of the templates, checked by
-  `tests/test_gallery.py`.
+- `gallery/__init__.py`: `stage` and `stage_tools`. It adds no verb. `stage`
+  writes the pages of GE-010 section 025 of `gramlot-examples` into the folder of
+  the caller and returns the `assets` of `build_gallery` with each logic module as
+  JavaScript. `tests/test_gallery.py` checks it.
 - `serve(pages, *, host, port, **options)` in each adapter module runs the
   server of the framework: `uvicorn.run`, `Flask.run`, Django `runserver` with a
   `ROOT_URLCONF` object (`_URLconf`: Django caches the resolver by it, so it
   must be hashable), Kajenn `AsgiServer.serve` with a site declared in code.
-  The gallery and `scripts/serve_adapter.py` use it.
+  `scripts/serve_adapter.py` and the scripts of `gallery/base/` use it.
 
 `uvicorn.py` and `fastapi.py` import Uvicorn inside `serve`, so
 `gramlot_py_server.uvicorn` still imports no framework and FastAPI without

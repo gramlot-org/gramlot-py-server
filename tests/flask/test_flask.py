@@ -231,7 +231,7 @@ def test_core_themes_below_the_mount_path(tmp_path):
 
 
 def test_gallery_under_the_mount_path(tmp_path):
-    folder, assets = staged(tmp_path, "flask")
+    folder, assets = staged(tmp_path)
     app = Flask(__name__)
     mount_pages(app, folder, mount_path="/py", assets=assets, collections=gallery_collections())
     client = app.test_client()

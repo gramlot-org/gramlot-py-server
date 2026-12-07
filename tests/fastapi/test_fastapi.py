@@ -234,7 +234,7 @@ def test_core_themes_below_the_mount_path(tmp_path):
 
 
 def test_gallery_under_the_mount_path(tmp_path):
-    folder, assets = staged(tmp_path, "fastapi")
+    folder, assets = staged(tmp_path)
     client = TestClient(Application(folder, mount_path="/py", assets=assets, collections=gallery_collections()))
     for url, kind in expected("fastapi"):
         response = client.get(url)

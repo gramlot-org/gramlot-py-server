@@ -1,7 +1,7 @@
 """Checks shared by the gallery tests of every adapter."""
 import re
 
-from gramlot_py_server.gallery import environment_catalogs, examples_package, stage
+from gramlot_py_server.gallery import examples_package, stage
 
 # URL below the mount path, start of its media type.
 EXPECTED = [
@@ -17,15 +17,15 @@ EXPECTED = [
 ]
 
 
-def staged(tmp_path, environment, prefix="/py"):
-    """Stage the gallery of ``environment``; return the pages folder and the assets."""
+def staged(tmp_path, prefix="/py"):
+    """Stage the gallery; return the pages folder and the assets."""
     folder = tmp_path / "gallery"
     folder.mkdir()
-    return folder, stage(folder, environment_catalogs(environment), prefix)
+    return folder, stage(folder, [], prefix)
 
 
 def gallery_collections():
-    """The component collections of the gallery, as the gallery command passes them to the adapter."""
+    """The component collections of the gallery, as a host passes them to the adapter."""
     return examples_package().build_gallery()["collections"]
 
 

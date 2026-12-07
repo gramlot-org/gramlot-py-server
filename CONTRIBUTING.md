@@ -33,7 +33,6 @@ Browser checks, with Node.js 22 and Playwright (`PLAYWRIGHT_ENTRY` is the path o
 
 ```sh
 node scripts/verify_browser.mjs .venv/bin/python "$PLAYWRIGHT_ENTRY" chromium webkit
-node scripts/verify_gallery_browser.mjs .venv/bin/python "$PLAYWRIGHT_ENTRY" chromium webkit
 .venv/bin/python -m build --wheel -o dist .
 .venv/bin/python scripts/verify_install.py django dist/gramlot_py_server-*.whl "$PLAYWRIGHT_ENTRY"
 ```

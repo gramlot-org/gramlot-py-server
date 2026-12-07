@@ -72,8 +72,6 @@ installed, `fastapi dev app.py` also works. The test
 `tests/fastapi/test_fastapi_project.py` creates the project and serves it with
 FastAPI's `TestClient`.
 
-`gramlot fastapi gallery` serves the example gallery with this adapter.
-
 <a id="gp-405-015"></a>
 
 ## 015 · Mounting and options
@@ -155,7 +153,7 @@ Module functions, outside `__all__`:
 
 - `serve(pages, *, host="127.0.0.1", port=8000, **options)`: runs
   `Application(pages, **options)` with Uvicorn, which must be installed.
-- `commands(verbs)`: adds the verbs `new` and `gallery` of `gramlot fastapi`, an
+- `commands(verbs)`: adds the verb `new` of `gramlot fastapi`, an
   entry point of `gramlot_py_server.commands` ([The gramlot command](020-command.md)).
 
 - `mount_pages(app, pages, **options) -> Pages`: creates the `Pages` and calls

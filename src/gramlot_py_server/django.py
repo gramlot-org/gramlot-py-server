@@ -14,7 +14,6 @@ from django.views.decorators.csrf import csrf_exempt
 
 from gramlot_py_server import base
 from gramlot_py_server.collection_resources import _CollectionFileServer
-from gramlot_py_server.gallery import add_gallery
 from gramlot_py_server.scaffold import add_new
 
 
@@ -164,7 +163,6 @@ def serve_site(applications, *, host: str = "127.0.0.1", port: int = 8000) -> No
 def commands(verbs) -> None:
     """The verbs of ``gramlot django``: an entry point of ``gramlot_py_server.commands``."""
     add_new(verbs, "django", start="django-admin runserver --settings=settings --pythonpath=.", url="http://127.0.0.1:8000/")
-    add_gallery(verbs, "django", serve)
 
 
 __all__ = ["Pages", "Site", "create_site", "serve_site"]

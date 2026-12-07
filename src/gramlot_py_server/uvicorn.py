@@ -14,7 +14,6 @@ from gramlot_py_server.asgi_upload import _AsgiUploadAdapter
 from gramlot_py_server.collection_resources import _CollectionFileServer
 from gramlot_py_server.store_channel import _StoreChannel
 from gramlot_py_server.terminal_channel import _TerminalChannel
-from gramlot_py_server.gallery import add_gallery
 from gramlot_py_server.scaffold import add_new
 
 
@@ -272,7 +271,6 @@ def serve_site(applications, *, host: str = "127.0.0.1", port: int = 8000) -> No
 def commands(verbs) -> None:
     """The verbs of ``gramlot uvicorn``: an entry point of ``gramlot_py_server.commands``."""
     add_new(verbs, "uvicorn", start="uvicorn app:application", url="http://127.0.0.1:8000/")
-    add_gallery(verbs, "uvicorn", serve)
 
 
 __all__ = ["Application", "Site", "create_application", "create_site", "serve_site"]

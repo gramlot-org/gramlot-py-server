@@ -238,7 +238,7 @@ pages to it.
   - common: [Introduction](https://gramlot-py-server.readthedocs.io/en/latest/005-introduction.html),
     [Writing pages for these hosts](https://gramlot-py-server.readthedocs.io/en/latest/010-writing-pages.html),
     [Troubleshooting](https://gramlot-py-server.readthedocs.io/en/latest/015-troubleshooting.html),
-    [The gramlot command](https://gramlot-py-server.readthedocs.io/en/latest/020-command.html): `new` and `gallery`;
+    [The gramlot command](https://gramlot-py-server.readthedocs.io/en/latest/020-command.html): `new`;
   - Uvicorn: [Tutorial](https://gramlot-py-server.readthedocs.io/en/latest/105-tutorial.html),
     [Configuration](https://gramlot-py-server.readthedocs.io/en/latest/110-configuration.html),
     [Deployment](https://gramlot-py-server.readthedocs.io/en/latest/115-deployment.html),
@@ -279,7 +279,6 @@ of `playwright/index.mjs`:
 
 ```sh
 node scripts/verify_browser.mjs "$(command -v python)" "$PLAYWRIGHT_ENTRY" chromium
-node scripts/verify_gallery_browser.mjs "$(command -v python)" "$PLAYWRIGHT_ENTRY" chromium
 python scripts/verify_install.py flask dist/gramlot_py_server-*.whl "$PLAYWRIGHT_ENTRY"
 ```
 

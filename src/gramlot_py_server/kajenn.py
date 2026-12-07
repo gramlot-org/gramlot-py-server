@@ -21,7 +21,6 @@ from gramlot_py_server import base
 from gramlot_py_server.asgi_upload import _AsgiUploadAdapter
 from gramlot_py_server.store_channel import _StoreChannel
 from gramlot_py_server.terminal_channel import _TerminalChannel
-from gramlot_py_server.gallery import add_gallery
 from gramlot_py_server.scaffold import add_new
 
 
@@ -300,7 +299,6 @@ def serve(pages: str | Path, *, host: str = "127.0.0.1", port: int = 8000, mount
 def commands(verbs) -> None:
     """The verbs of ``gramlot kajenn``: an entry point of ``gramlot_py_server.commands``."""
     add_new(verbs, "kajenn", start="kajenn serve config.py --port 8000", url="http://127.0.0.1:8000/pages/")
-    add_gallery(verbs, "kajenn", serve)
 
 
 __all__ = ["Application"]

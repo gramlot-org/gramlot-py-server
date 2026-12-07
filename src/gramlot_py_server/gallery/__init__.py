@@ -1,8 +1,8 @@
 # Copyright 2026 Softwell S.r.l. - SPDX-License-Identifier: Apache-2.0
-"""The verb ``gallery`` of every environment: the gallery of ``gramlot-examples``.
+"""The pages of the gallery of ``gramlot-examples`` for an adapter.
 
-The environment serves the gallery with its own adapter (GE-010 section 025 of
-``gramlot-examples``). A temporary pages folder holds one page per route:
+A host serves the gallery with an adapter (GE-010 section 025 of
+``gramlot-examples``). ``stage`` writes a pages folder with one page per route:
 ``index.py``, the gallery page with the catalogues and its URLs under the mount
 path, and for each example ``<key>.py``, which appends ``frame.js``, its
 stylesheet ``<key>.css`` and ``<key>_aux.js``, which re-exports every name of the
@@ -10,8 +10,7 @@ logic module from its URL (``export *``): ``Logic`` when the module exports it, 
 when it does not, as the core allows. The adapter serves the ``assets`` of
 ``build_gallery`` under the same mount path, each logic module as JavaScript.
 
-Environment catalogues, when supplied, extend the common examples. Setup and
-quick-start instructions stay in the server documentation and project templates.
+The catalogues that the caller gives extend the common examples.
 """
 
 from __future__ import annotations
@@ -19,9 +18,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-CATALOGS = Path(__file__).resolve().parent
 JAVASCRIPT = "text/javascript; charset=utf-8"
 
 
@@ -37,12 +34,6 @@ def examples_package():
             'python -m pip install "gramlot-py-server[gallery]"'
         ) from error
     return gramlot_examples
-
-
-def environment_catalogs(environment: str) -> list[tuple[Path, Path]]:
-    """The catalogue of this package for ``environment``, as a (catalog.json, pages) pair."""
-    folder = CATALOGS / environment
-    return [(folder / "catalog.json", folder / "pages")] if (folder / "catalog.json").is_file() else []
 
 
 def subclass_module(original: Path, name: str, body: str) -> str:
@@ -183,42 +174,4 @@ def stage(folder: Path, catalogs: list[tuple[Path, Path]], prefix: str, serverle
     return assets
 
 
-def add_gallery(verbs, environment: str, serve) -> None:
-    """Add ``gallery`` to the verbs of ``environment``; ``serve`` runs its server."""
-    parser = verbs.add_parser("gallery", help=f"serve the example gallery with {environment}")
-    parser.add_argument("--host", default="127.0.0.1", help="the address to listen on (127.0.0.1)")
-    parser.add_argument("--port", type=int, default=8080, help="the port to listen on (8080)")
-    parser.add_argument("--mount", default="", help="the prefix of every URL, for example /py")
-    parser.add_argument("--catalog", nargs=2, action="append", default=[], metavar=("CATALOG", "PAGES"),
-                        help="add the families of a catalog.json and its pages folder; repeatable")
-    parser.add_argument("--serverless-download", help="URL of an offline gallery ZIP served by the deployment")
-    if environment in {"uvicorn", "kajenn"}:
-        parser.add_argument("--websocket", action="store_true", help="enable the shared PageStore channel")
-    parser.add_argument("--remote-edit", action="store_true", help="allow saving gallery source and the disposable IDE sample workspace")
-    parser.set_defaults(run=lambda options: run_gallery(environment, serve, options))
-
-
-def run_gallery(environment: str, serve, options) -> int:
-    """Stage the gallery in a temporary folder and serve it until the server stops."""
-    prefix = "/" + options.mount.strip("/") if options.mount.strip("/") else ""
-    catalogs = environment_catalogs(environment) + [
-        (Path(catalog).resolve(), Path(pages).resolve()) for catalog, pages in options.catalog
-    ]
-    with TemporaryDirectory(prefix="gramlot-gallery-") as folder:
-        assets = stage(Path(folder), catalogs, prefix, options.serverless_download, remote_edit=options.remote_edit)
-        print(f"Gramlot gallery ({environment}): http://{options.host}:{options.port}{prefix}/", flush=True)
-        try:
-            serve(Path(folder), host=options.host, port=options.port, mount_path=prefix, assets=assets,
-                  **({"reload": True} if options.remote_edit else {}),
-                  **({"websocket": options.websocket} if environment in {"uvicorn", "kajenn"} else {}))
-        except ModuleNotFoundError as error:
-            if error.name != "uvicorn":
-                raise
-            raise SystemExit(
-                f"gramlot {environment} gallery: uvicorn is not installed: "
-                'python -m pip install "gramlot-py-server[uvicorn]"'
-            ) from error
-    return 0
-
-
-__all__ = ["add_gallery", "environment_catalogs", "run_gallery", "stage"]
+__all__ = ["stage"]

@@ -320,7 +320,7 @@ async def test_core_themes_below_the_mount_path(tmp_path):
 
 @pytest.mark.asyncio
 async def test_gallery_under_the_mount_path(tmp_path):
-    folder, assets = staged(tmp_path, "uvicorn")
+    folder, assets = staged(tmp_path)
     app = create_application(folder, mount_path="/py", assets=assets, collections=gallery_collections())
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

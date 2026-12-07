@@ -6,7 +6,7 @@ import py_compile
 
 import pytest
 from gramlot.server import GramlotFileServer
-from gramlot_py_server.gallery import stage, add_gallery
+from gramlot_py_server.gallery import stage
 
 
 def fixture(tmp_path, remote_edit=True):
@@ -68,20 +68,6 @@ def test_disabled_flag_rejects_save_on_server(tmp_path):
     with pytest.raises(PermissionError, match='disabled'):
         gallery.gallery_source_save('trial-01', '# changed', source['revision'])
     assert file.read_text() == source['content']
-
-
-def test_gallery_flag_enables_source_saves_and_module_reload():
-    import argparse
-    received = {}
-    def serve(pages, **kwargs):
-        received.update(kwargs)
-        gallery = GramlotFileServer(pages).resolve_page('index')
-        assert gallery.remote_edit is True
-    parser = argparse.ArgumentParser()
-    add_gallery(parser.add_subparsers(), 'uvicorn', serve)
-    options = parser.parse_args(['gallery', '--remote-edit'])
-    assert options.run(options) == 0
-    assert received['reload'] is True
 
 
 @pytest.mark.parametrize('engine', ['uvicorn', 'flask', 'fastapi', 'django', 'kajenn'])

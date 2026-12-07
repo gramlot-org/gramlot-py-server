@@ -333,7 +333,7 @@ async def test_core_themes_below_the_mount_path(tmp_path):
 
 @pytest.mark.asyncio
 async def test_gallery_under_the_mount_path(tmp_path):
-    folder, assets = staged(tmp_path, "kajenn")
+    folder, assets = staged(tmp_path)
 
     class Site(DefaultConfiguration):
         def applications_section(self, cfg):

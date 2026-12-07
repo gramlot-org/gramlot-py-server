@@ -11,7 +11,7 @@ class Cursor:
     def fetchall(self):return self.rows
 class Database:
     def __init__(self,readonly=True):self.readonly=readonly
-    def session(self):return self
+    def open(self):return self
     def __enter__(self):return self
     def __exit__(self,*args):pass
     def execute(self,sql,args=None):

@@ -16,10 +16,10 @@ def main():
     fields = ('id', 'customer_name', 'state', 'invoice_number', 'invoice_date', 'product_code', 'description',
               'quantity', 'unit_price', 'tot_price')
     try:
-        with service.database.session() as session:
-            assert session.execute('SHOW transaction_read_only').fetchone()[0] == 'on'
-            available = session.execute('SELECT count(*) FROM invc.invc_invoice_row').fetchone()[0]
-            expected = session.execute('''SELECT r.id, c.account_name, c.state, i.inv_number, i.date, p.code, p.description,
+        with service.database.open() as mydb:
+            assert mydb.execute('SHOW transaction_read_only').fetchone()[0] == 'on'
+            available = mydb.execute('SELECT count(*) FROM invc.invc_invoice_row').fetchone()[0]
+            expected = mydb.execute('''SELECT r.id, c.account_name, c.state, i.inv_number, i.date, p.code, p.description,
                 r.quantity, r.unit_price, r.tot_price FROM invc.invc_invoice_row r
                 LEFT JOIN invc.invc_invoice i ON i.id=r.invoice_id
                 LEFT JOIN invc.invc_customer c ON c.id=i.customer_id

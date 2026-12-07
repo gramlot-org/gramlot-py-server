@@ -1,5 +1,4 @@
 """Real SQLite queries for the explicitly configured Asqueel selector provider."""
-from contextlib import closing
 from unittest.mock import Mock
 import re
 import json
@@ -47,17 +46,17 @@ def test_hard_condition_and_filter_apply_to_every_stage_and_lookup(provider):
 
 def test_literal_case_sensitive_null_and_database_changes(provider):
     db, shared = provider
-    with closing(shared.session()) as session:
-        session.table("demo.customer").insert({"id": 11, "name": "100%_literal\\path", "city": None, "active": 1})
-        session.commit()
+    with shared.open() as mydb:
+        mydb.table("demo.customer").insert({"id": 11, "name": "100%_literal\\path", "city": None, "active": 1})
+        mydb.commit()
     assert db.select(dbtable="customers", _querystring="%_literal\\path")["rows"][0]["id"] == 11
     assert db.select(dbtable="customers", _querystring="' OR 1=1 --")["rows"] == []
     assert db.select(dbtable="customers", _querystring="ada", ignoreCase=False)["rows"] == []
     assert db.select(dbtable="customers", _querystring="ADA", ignoreCase=True)["rows"][0]["id"] == 0
     assert db.select(dbtable="customers", _querystring="", city=None)["rows"][0]["id"] == 11
-    with closing(shared.session()) as session:
-        session.table("demo.customer").sql_update({"id": 3, "name": "Elena Verdi"})
-        session.commit()
+    with shared.open() as mydb:
+        mydb.table("demo.customer").sql_update({"id": 3, "name": "Elena Verdi"})
+        mydb.commit()
     assert db.select(dbtable="customers", _querystring="bianchi")["rows"] == []
     assert db.select(dbtable="customers", _querystring="verdi")["rows"][0]["id"] == 3
 
@@ -85,17 +84,17 @@ def test_invalid_or_unexposed_requests_are_refused(provider, parameters):
         db.select(**{"dbtable": "customers", **parameters})
 
 
-def test_session_context_exits_on_success_and_query_failure(provider, monkeypatch):
+def test_context_db_closes_on_success_and_query_failure(provider, monkeypatch):
     db, shared = provider
-    original = shared.session
+    original = shared.open
     exited = []
 
-    def session():
+    def open_db():
         opened = Mock(wraps=original())
         exited.append(opened)
         return opened
 
-    monkeypatch.setattr(shared, "session", session)
+    monkeypatch.setattr(shared, "open", open_db)
     db.select(dbtable="customers", _id=0)
     assert len(exited) == 1
     broken = AsqueelSelect(shared).register("broken", "demo.customer", identifier="id", caption="name",

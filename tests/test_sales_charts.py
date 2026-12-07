@@ -18,7 +18,7 @@ class Session:
         return Cursor(self.rows)
 class Database:
     def __init__(self,rows,read_only=True):self.rows=rows;self.read_only=read_only
-    def session(self):return Session(self.rows,self.read_only)
+    def open(self):return Session(self.rows,self.read_only)
 
 class SalesChartsTest(unittest.TestCase):
     def test_metrics_and_empty(self):

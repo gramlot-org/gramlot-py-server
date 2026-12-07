@@ -1,5 +1,4 @@
 """On-demand Asqueel auxiliary projections over real isolated databases."""
-from contextlib import closing
 
 import pytest
 from gramlot_py_server.db.asqueel import AsqueelSelect
@@ -25,7 +24,7 @@ def relation_provider(tmp_path):
     customer.column('state', dtype='T').relation('demo.state.code')
     customer.column('_state_name', dtype='T')
     shared = AsqueelDb(recipe)
-    with closing(shared.session()) as session:
+    with shared.open() as mydb:
         for sql in (
             'CREATE TABLE country (code TEXT PRIMARY KEY, name TEXT)',
             'CREATE TABLE state (code TEXT PRIMARY KEY, name TEXT, country TEXT)',
@@ -33,8 +32,8 @@ def relation_provider(tmp_path):
             "INSERT INTO country VALUES ('AU','Australia')",
             "INSERT INTO state VALUES ('TAS','Tasmania','AU')",
             "INSERT INTO customer VALUES (1,'Alpha','TAS',NULL),(2,'Beta',NULL,NULL)"):
-            session.execute(sql).close()
-        session.commit()
+            mydb.execute(sql).close()
+        mydb.commit()
     provider = AsqueelSelect(shared).register('customers', 'demo.customer',
         identifier='id', caption='name')
     yield provider, shared
@@ -56,8 +55,8 @@ def test_direct_auxiliary_relations_search_lookup_nulls_and_metadata(relation_pr
     assert provider.select(dbtable='customers', _querystring='none', auxColumns=fields)['headers'] == result['headers']
     # Returned native alias can be requested for template and selected-field output.
     assert provider.select(dbtable='customers', _id=1, auxColumns=fields, hiddenColumns='_state__country_name')['rows'][0]['_state__country_name'] == 'Australia'
-    with closing(shared.session()) as session:
-        assert session.table('demo.customer').column('state_name') is None
+    with shared.open() as mydb:
+        assert mydb.table('demo.customer').column('state_name') is None
 
 
 @pytest.mark.parametrize('field', ['@state.name AS hacked', '@state.name; DROP TABLE state', 'COUNT(*)'])
@@ -70,9 +69,9 @@ def test_auxiliary_sql_expressions_are_refused(relation_provider, field):
 @pytest.mark.parametrize('field', ['missing', '@missing.name', '@state.missing', '@state.@country.missing'])
 def test_native_auxiliary_errors_propagate(relation_provider, field):
     provider, shared = relation_provider
-    with closing(shared.session()) as session:
+    with shared.open() as mydb:
         with pytest.raises(ValueError) as native:
-            session.table('demo.customer').query(
+            mydb.table('demo.customer').query(
                 columns=field if field.startswith('@') else '$'+field).compiled
     with pytest.raises(type(native.value)) as result:
         provider.select(dbtable='customers', _querystring='no matches', auxColumns=field)

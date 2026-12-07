@@ -1,5 +1,4 @@
 """Disposable database shared by selector contract tests."""
-from contextlib import closing
 from asqueel import AsqueelDb, SqlDatabaseConfig
 from gramlot_py_server.db.asqueel import AsqueelSelect
 
@@ -13,9 +12,9 @@ def create_database(path):
         table.column(name, dtype=dtype)
     table.formulaColumn("display", sql_formula="$name || ' (' || COALESCE($city,'') || ')'", dtype="T")
     shared = AsqueelDb(recipe)
-    with closing(shared.session()) as session:
-        session.execute("CREATE TABLE customer (id INTEGER PRIMARY KEY, name TEXT NOT NULL, city TEXT, active INTEGER NOT NULL, secret TEXT)").close()
-        session.table("demo.customer").sql_insert([
+    with shared.open() as mydb:
+        mydb.execute("CREATE TABLE customer (id INTEGER PRIMARY KEY, name TEXT NOT NULL, city TEXT, active INTEGER NOT NULL, secret TEXT)").close()
+        mydb.table("demo.customer").sql_insert([
             {"id": 0, "name": "Ada Rossi", "city": "Torino", "active": 1},
             {"id": 3, "name": "Elena Bianchi", "city": "Trento", "active": 1},
             {"id": 2, "name": "Grazia Conti", "city": "Milano", "active": 1},
@@ -24,7 +23,7 @@ def create_database(path):
             {"id": 5, "name": "Mario Rossi", "city": "Firenze", "active": 1},
             {"id": 9, "name": "Bruno Archiviato", "city": "Roma", "active": 0},
         ])
-        session.commit()
+        mydb.commit()
     return shared
 
 

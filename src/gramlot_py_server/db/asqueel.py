@@ -42,8 +42,8 @@ class _SelectionTable:
 class AsqueelSelect:
     """Adapt configured model fields to the existing Gramlot selector response.
 
-    The application supplies a shared AsqueelDb, not a live SessionDb. Each call
-    opens/closes its own session. Registration is trusted application code;
+    The application supplies a shared AsqueelDb, not a live ContextDb. Each call
+    opens and closes its own ContextDb. Registration is trusted application code;
     requests use declared equality filters and registered ordinary projections.
     Auxiliary model fields and relation paths are resolved by Asqueel on demand.
     """
@@ -60,9 +60,9 @@ class AsqueelSelect:
         parameters = dict(sqlparams or {})
         if any(name.startswith("selector_") for name in parameters):
             raise ValueError("selector_ parameters are reserved")
-        session = self.database.session()
+        mydb = self.database.open()
         try:
-            model_table = session.table(table)
+            model_table = mydb.table(table)
             if caption is None:
                 caption = model_table.model.attributes.get('caption_field')
                 if caption is None:
@@ -96,7 +96,7 @@ class AsqueelSelect:
                 raise TypeError("Selection identifiers require a text or integer model field")
             identity_type = int if dtype in _INTEGER_DTYPES else str
         finally:
-            session.close()
+            mydb.close()
         self.tables[name] = _SelectionTable(table, identifier, caption, search,
             tuple(projections), ordering, tuple(filters), where, parameters, identity_type,
             projections, headers, default_search, default_order)
@@ -155,9 +155,9 @@ class AsqueelSelect:
         elif not isinstance(_querystring, str):
             raise TypeError("_querystring must be text")
 
-        session = self.database.session()
+        mydb = self.database.open()
         try:
-            table = session.table(definition.table)
+            table = mydb.table(definition.table)
             projections = dict(definition.expressions)
             headers = dict(definition.headers)
             visible = ()
@@ -217,7 +217,7 @@ class AsqueelSelect:
                 if not rows and soft:
                     rows = search((hard,))
         finally:
-            session.close()
+            mydb.close()
         for row in rows:
             _identity(row[definition.identifier], definition.identity_type)
             if not isinstance(row[caption], str):

@@ -36,10 +36,10 @@ class SalesGeography:
         if state!='' and state not in STATES:raise ValueError('Unknown Australian State')
         if year not in ('2022','2023','2024','2025'):raise ValueError('Choose a year from 2022 to 2025')
         selected=int(year)
-        with self.database.session() as session:
-            if session.execute('SHOW transaction_read_only').fetchone()[0]!='on':
+        with self.database.open() as mydb:
+            if mydb.execute('SHOW transaction_read_only').fetchone()[0]!='on':
                 raise RuntimeError('Read-only database session required')
-            records=session.execute('''
+            records=mydb.execute('''
                 SELECT c.state,c.suburb,sum(i.total) AS revenue,count(*) AS invoices,count(DISTINCT c.id) AS customers
                 FROM invc.invc_invoice i JOIN invc.invc_customer c ON c.id=i.customer_id
                 WHERE i.date>=:start AND i.date<:end AND (:state='' OR c.state=:state)

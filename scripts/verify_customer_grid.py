@@ -14,9 +14,9 @@ def main():
     page = module.Page()
     page.database = service
     try:
-        with service.database.session() as session:
-            assert session.execute('SHOW transaction_read_only').fetchone()[0] == 'on'
-            expected = session.execute('SELECT id, account_name, suburb, state FROM invc.invc_customer ORDER BY account_name, id').fetchall()
+        with service.database.open() as mydb:
+            assert mydb.execute('SHOW transaction_read_only').fetchone()[0] == 'on'
+            expected = mydb.execute('SELECT id, account_name, suburb, state FROM invc.invc_customer ORDER BY account_name, id').fetchall()
         for limit in module.ROW_LIMITS:
             result = page.load_customers(str(limit))
             rows = result.get_item('rows')

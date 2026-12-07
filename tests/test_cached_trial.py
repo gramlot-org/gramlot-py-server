@@ -28,14 +28,14 @@ def test_cached_trial_resident_windows_server_criteria_and_cleanup():
         for limit in ('500','1000'):
             result=request(limit=limit)
             assert result['mode']=='resident' and len(result['rows'])==int(limit)
-            with database.session() as session:
-                assert session.table('_asql_._asql_cached_fetch').query(where='$owner=:owner',owner=store._owner).count()==0
+            with database.open() as mydb:
+                assert mydb.table('_asql_._asql_cached_fetch').query(where='$owner=:owner',owner=store._owner).count()==0
         result=request()
         assert result['mode']=='cachedFetch' and result['window']['total']==410429
         assert len(result['rows'])==200
         first_ids=[row.attr['id'] for row in result['rows'].nodes]
-        with database.session() as session:
-            expected=session.table('invc.invoice_row').query(columns='$id',order_by='$id',limit=200).fetch()
+        with database.open() as mydb:
+            expected=mydb.table('invc.invoice_row').query(columns='$id',order_by='$id',limit=200).fetch()
             assert first_ids==[row['id'] for row in expected]
         last=request(start=410400)
         assert last['window']['start']==410229 and len(last['rows'])==200
@@ -51,8 +51,8 @@ def test_cached_trial_resident_windows_server_criteria_and_cleanup():
         owner=store._owner
     finally:
         store.close()
-        with database.session() as session:
-            assert session.table('_asql_._asql_cached_fetch').query(where='$owner=:owner',owner=store._owner).count()==0
+        with database.open() as mydb:
+            assert mydb.table('_asql_._asql_cached_fetch').query(where='$owner=:owner',owner=store._owner).count()==0
         database.close()
 
 

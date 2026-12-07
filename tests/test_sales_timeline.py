@@ -9,8 +9,9 @@ class Cursor:
     def fetchone(self):return self.rows[0]
     def fetchall(self):return self.rows
 class Database:
-    def __init__(self,readonly=True,total=Decimal('30')):self.readonly=readonly;self.total=total;self.grain=None
-    def session(self):return self
+    def __init__(self,readonly=True,total=Decimal('30')):self.readonly=readonly;self.total=total;self.grain=None;self.aborted=0
+    def open(self):return self
+    def abort(self):self.aborted+=1
     def __enter__(self):return self
     def __exit__(self,*args):pass
     def execute(self,sql,args=None):
@@ -27,6 +28,8 @@ class TimelineTest(unittest.TestCase):
         for grain in ('day','month'):
             db=Database();result=SalesCharts(db).read_timeline(grain)
             self.assertEqual(db.grain,grain);self.assertEqual(result.get_item('count'),2)
+            # SET TRANSACTION is work not committed for Asqueel: the read ends with abort().
+            self.assertEqual(db.aborted,1)
             self.assertEqual(result.get_item('source_lines'),3)
             row=result.get_item('rows').nodes[1]
             self.assertEqual(row.attr['period'],date(2022,2,1));self.assertEqual(row.attr['units'],4)

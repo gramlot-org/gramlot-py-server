@@ -18,7 +18,7 @@ django.setup()
 from django.test import Client
 client = Client()
 document = client.get("/")
-page_id = re.search(r'"pageId":"([0-9a-f]+)"', document.content.decode()).group(1)
+page_id = re.search(r'"pageId":"(Z[0-9A-Za-z]{21})"', document.content.decode()).group(1)
 envelope = json.dumps({"id": "1", "pageId": page_id, "contentType": "source", "name": "main", "params": {}})
 main = client.post("/gramlot/rpc", envelope, content_type="application/json")
 logic = client.get("/index.js")

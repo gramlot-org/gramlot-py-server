@@ -63,4 +63,4 @@ def source_tags():
 @pytest.fixture
 def page_id():
     """Return a reader of the page ID in a bootstrap document."""
-    return lambda document: re.search(r'"pageId":"([0-9a-f]+)"', document).group(1)
+    return lambda document: re.search(r'"pageId":"(Z[0-9A-Za-z]{21})"', document).group(1)

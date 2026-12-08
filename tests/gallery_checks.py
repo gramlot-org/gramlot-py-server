@@ -35,7 +35,7 @@ def expected(environment, prefix="/py"):
 
 
 def page_id(document):
-    return re.search(r'"pageId":"([0-9a-f]+)"', document).group(1)
+    return re.search(r'"pageId":"(Z[0-9A-Za-z]{21})"', document).group(1)
 
 
 def check_index_main(source, prefix="/py"):

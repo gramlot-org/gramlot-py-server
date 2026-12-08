@@ -52,7 +52,7 @@ def test_page_source_lifecycle_and_owner(tmp_path):
     assert b"/hello/assets/gramlot.js" in response.content
     assert b'"rpcUrl":"/hello/gramlot/rpc"' in response.content
     assert response.cookies["gramlot_owner"]["httponly"]
-    page_id = re.search(rb'"pageId":"([0-9a-f]+)"', response.content).group(1).decode()
+    page_id = re.search(rb'"pageId":"(Z[0-9A-Za-z]{21})"', response.content).group(1).decode()
     asset = client.get("/hello/assets/gramlot.js")
     assert asset.status_code == 200
     assert b"Gramlot" in asset.content
@@ -91,7 +91,7 @@ def test_rejects_invalid_requests(tmp_path):
     assert client.get("/hello/missing").status_code == 404
     opened = client.get("/hello/")
     assert opened.status_code == 200
-    page_id = re.search(rb'"pageId":"([0-9a-f]+)"', opened.content).group(1).decode()
+    page_id = re.search(rb'"pageId":"(Z[0-9A-Za-z]{21})"', opened.content).group(1).decode()
     assert client.get("/hello/").status_code == 503
     endpoint = "/hello/gramlot/rpc"
     assert client.get(endpoint).status_code == 405
@@ -120,7 +120,7 @@ def test_application_errors_are_not_reported_as_missing_pages(tmp_path):
     clear_url_caches()
     client = Client(raise_request_exception=False)
     opened = client.get("/hello/")
-    page_id = re.search(rb'"pageId":"([0-9a-f]+)"', opened.content).group(1).decode()
+    page_id = re.search(rb'"pageId":"(Z[0-9A-Za-z]{21})"', opened.content).group(1).decode()
     response = client.post("/hello/gramlot/rpc", envelope(page_id), content_type="application/json")
     assert response.status_code == 200
     assert rpc_outcome(response.content) == "application_error"
@@ -360,7 +360,7 @@ def test_page_storage_is_the_storage_of_the_adapter(tmp_path):
     urlpatterns = [path("py/", include(integration.urls))]
     clear_url_caches()
     client = Client(enforce_csrf_checks=True)
-    opened = re.search(rb'"pageId":"([0-9a-f]+)"', client.get("/py/").content).group(1).decode()
+    opened = re.search(rb'"pageId":"(Z[0-9A-Za-z]{21})"', client.get("/py/").content).group(1).decode()
     answers = [client.post("/py/gramlot/rpc", envelope(opened, name, params, content_type="data"),
                            content_type="application/json").content.decode()
                for name, params in STORAGE_CALLS]

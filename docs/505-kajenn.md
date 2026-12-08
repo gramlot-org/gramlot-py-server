@@ -484,11 +484,21 @@ PageStore or return it to the client. Commit writes explicitly; rollback and
 close follow the backend's transaction semantics. In particular, Django defaults
 to autocommit: a caller requiring rollback must open an explicit transaction.
 
-Synchronous operations are serialized within this application to protect its
-live Bags. Asynchronous Page methods release that gate while awaiting, so their
-RPCs can complete independently. A cancelled synchronous worker is drained before
-its resources are released; cancellation does not interrupt Python threads or
-undo a database commit.
+Independent requests may use the pool concurrently, including requests for
+the same page. A store context protects the entire destination Bag, even when
+the caller selects a branch. WebSocket changes and synchronous store controllers
+use the same lock. Closing a page waits for its active synchronous workers and
+store access. Cancellation drains a running worker before releasing its resources.
+It cannot interrupt a Python thread or undo a database commit.
+
+Use `with self.page_store(path="draft") as draft:` inside a synchronous
+endpoint. Use `async with` inside a coroutine. An optional first argument
+selects a page belonging to the same owner. Kajenn SPA also provides
+`self.connection_store(path=...)` for a visit and `self.user_store(path=...)`
+for its current principal, resolved through the SPA registry on each access.
+Keep mutable state in these stores even when the Page instance is reused.
+Changes propagate during the context and survive an exception. Keep the
+context short and release it before unrelated I/O.
 
 Qualification uses actual SQLite databases with all three handlers. Asqueel
 and SQLAlchemy have tested asynchronous views. Django's handler rejects
@@ -584,8 +594,8 @@ class Page(SpaPage):
 Run `kajenn serve config.py` and open `/demo/pages/`. Each tab gets its own
 page ID. With the default `persistent=True`, RPC calls for that ID reuse the
 Python page. Set `persistent=False` on the application or page class to create a
-fresh instance per call. Keep drafts in `self.store.data` so the next instance
-can read them. This store lives in the application process until the logical
+fresh instance per call. Use `with self.page_store(path="draft") as draft:` to share
+the draft across calls. This store lives in the application process until the logical
 page closes or expires. Saving drafts across restarts requires application storage.
 
 To share values between tabs, define a page store and bind a local path to a

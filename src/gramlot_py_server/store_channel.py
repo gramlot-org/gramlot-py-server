@@ -26,6 +26,11 @@ class _StoreChannel:
         self.invoke = invoke
         self._store_channels = {}
 
+    async def _invoke_locked(self, store, function, *args):
+        """Wait without occupying a worker, then lend ownership to that one invocation."""
+        async with store.lock:
+            return await self.invoke(store.lock.delegate(function), *args)
+
     async def serve(self, socket, scope, *, owner, path, disconnect_error, identity=None):
         """One primary socket multiplexes owned page stores and asynchronous RPC."""
         async with self.request_context():
@@ -64,7 +69,7 @@ class _StoreChannel:
                     self.gramlot_server.disconnect_page_channel(target, owner=owner)
                 else:
                     self.gramlot_server.close_page(target, owner=owner)
-            await self.invoke(close)
+            await self._invoke_locked(target_store, close)
             self._store_channels.pop(target, None)
 
         async def enqueue(wire):
@@ -167,7 +172,7 @@ class _StoreChannel:
                         await send_text(to_tytx(dict(from_tytx(wire), pageId=target)))
                         if dispatch is not None:
                             try:
-                                await self.invoke(dispatch)
+                                await self._invoke_locked(dispatch.store, dispatch)
                             except asyncio.QueueFull:
                                 raise
                             except Exception:
@@ -197,15 +202,18 @@ class _StoreChannel:
                     if not isinstance(binder_id, str) or not binder_id:
                         raise ValueError("Missing binder ID")
                     if operation == "subscribe":
-                        await self.invoke(store.subscribe, binder_id, message["path"], lambda wire, target=target: deliver(wire, target))
+                        await self._invoke_locked(
+                            store, store.subscribe, binder_id, message["path"],
+                            lambda wire, target=target: deliver(wire, target),
+                        )
                         binders.add(binder_id)
                     elif binder_id not in binders:
                         raise ValueError("Unknown subscription")
                     elif operation == "unsubscribe":
-                        await self.invoke(store.unsubscribe, binder_id)
+                        await self._invoke_locked(store, store.unsubscribe, binder_id)
                         binders.remove(binder_id)
                     elif operation == "change":
-                        await self.invoke(store.change, binder_id, message)
+                        await self._invoke_locked(store, store.change, binder_id, message)
                     else:
                         raise ValueError("Unknown store operation")
                     incoming = asyncio.create_task(socket.receive_text())

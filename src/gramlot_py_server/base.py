@@ -424,6 +424,9 @@ class Adapter:
         body = b"" if request.method == "HEAD" else json.dumps(manifest).encode()
         return self.reply(200, body, "application/manifest+json")
 
+    async def _close_page(self, page_id, owner):
+        self.gramlot_server.close_page(page_id, owner=owner)
+
     async def operate(self, request: Request) -> Reply:
         """The rpc and close requests: ``POST`` of ``application/json`` only."""
         if request.method != "POST":
@@ -442,11 +445,12 @@ class Adapter:
                 return self.reply(400, "Invalid envelope")
             return self.reply(200, result, JSON)
         try:
-            server.close(text, owner=request.owner)
+            page_id = server.close_page_id(text)
+            await self._close_page(page_id, request.owner)
         except InvalidRequest:
             return self.reply(400, "Invalid JSON request")
         if server._uploads is not None:
-            await server._uploads.close_page(json.loads(text)["pageId"], request.owner)
+            await server._uploads.close_page(page_id, request.owner)
         return self.reply(200, json.dumps({"ok": True}), JSON)
 
     async def page(self, request: Request) -> Reply:

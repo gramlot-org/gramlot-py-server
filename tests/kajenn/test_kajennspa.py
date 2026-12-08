@@ -1,5 +1,7 @@
 """Gramlot's browser protocol against the opt-in Kajenn SPA server."""
 
+import asyncio
+import threading
 from contextlib import asynccontextmanager
 
 import httpx
@@ -83,10 +85,10 @@ class Page(BasePage):
 
 
 @asynccontextmanager
-async def running(tmp_path, **options):
+async def running(tmp_path, *, page_source=PAGE, **options):
     pages = tmp_path / "pages"
     pages.mkdir()
-    (pages / "index.py").write_text(PAGE)
+    (pages / "index.py").write_text(page_source)
     config = tmp_path / "config.py"
     config.write_text(
         RECIPE.replace("PAGES", repr(str(pages)))
@@ -197,3 +199,155 @@ async def test_pages_and_shared_store(tmp_path, options):
                 assert logout.status_code == 200, logout.text
                 await send({"op": "subscribe", "binderId": "x", "path": "editor"})
                 assert (await recv())["code"] == 1008
+
+
+SCOPED_PAGE = """
+from gramlot import endpoint
+from gramlot_py_server.kajennspa import Page as BasePage
+
+class Page(BasePage):
+    def main(self, root):
+        root.div("Concurrency")
+
+    @endpoint
+    def meet(self):
+        return self.application.rendezvous.wait(timeout=4)
+
+    @endpoint
+    def visit(self, target=None, write=None):
+        with self.page_store(target, path="record") as branch:
+            if write is not None:
+                branch.set_item("value", write)
+            return branch.get_item("value")
+
+    @endpoint
+    async def scopes(self, value=None):
+        result = []
+        for access in (self.page_store, self.connection_store, self.user_store):
+            async with access(path="preferences") as branch:
+                if value is not None:
+                    branch.set_item("name", value)
+                result.append(branch.get_item("name"))
+        return result
+
+    @endpoint
+    def hold(self):
+        with self.page_store(path="record") as data:
+            data.set_item("value", "inside")
+            self.application.entered.set()
+            assert self.application.release.wait(5)
+        return True
+
+    @endpoint
+    def other_branch(self):
+        self.application.waiting.set()
+        with self.page_store(path="other") as data:
+            self.application.acquired.set()
+            data.set_item("flag", True)
+        return True
+"""
+
+
+async def scoped_rpc(client, page_id, name, branch="pages", **params):
+    envelope = dict(pageId=page_id, id=name, name=name, contentType="data", params=params)
+    response = await client.post(
+        f"/demo/{branch}/gramlot/rpc", content=to_tytx(envelope),
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 200, response.text
+    return from_tytx(response.text)
+
+
+@pytest.mark.asyncio
+async def test_independent_sync_requests_can_meet_in_the_pool(tmp_path):
+    async with running(tmp_path, page_source=SCOPED_PAGE) as server:
+        app = server.applications["demo"]
+        app.rendezvous = threading.Barrier(2)
+        transport = httpx.ASGITransport(app=server)
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="http://test:8000") as first,
+            httpx.AsyncClient(transport=transport, base_url="http://test:8000") as second,
+        ):
+            a, _ = await open_page(first, "/demo/pages")
+            b, _ = await open_page(second, "/demo/pages")
+            for client, pid in ((second, b), (first, a)):
+                result = await asyncio.gather(
+                    scoped_rpc(first, a, "meet"), scoped_rpc(client, pid, "meet")
+                )
+                assert {r.get("value") for r in result} == {0, 1}, result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("persistent", [True, False])
+async def test_store_scope_is_per_page_visit_and_user(tmp_path, persistent):
+    async with running(tmp_path, page_source=SCOPED_PAGE, persistent=persistent) as server:
+        transport = httpx.ASGITransport(app=server)
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="http://test:8000") as client,
+            httpx.AsyncClient(transport=transport, base_url="http://test:8000") as other,
+        ):
+            a, _ = await open_page(client, "/demo/pages")
+            b, _ = await open_page(client, "/demo/second")
+            c, _ = await open_page(other, "/demo/pages")
+            assert (await scoped_rpc(client, a, "scopes", value="A"))["value"] == ["A"] * 3
+            assert (await scoped_rpc(client, a, "scopes"))["value"] == ["A"] * 3
+            assert (await scoped_rpc(client, b, "scopes", branch="second"))["value"] == [None, "A", "A"]
+            assert (await scoped_rpc(other, c, "scopes"))["value"] == [None] * 3
+            assert (await scoped_rpc(client, a, "visit", target=b, write="B"))["value"] == "B"
+            assert (await scoped_rpc(client, b, "visit", branch="second"))["value"] == "B"
+            assert "error" in await scoped_rpc(other, c, "visit", target=b, write="denied")
+            assert (await scoped_rpc(client, b, "visit", branch="second"))["value"] == "B"
+
+
+@pytest.mark.asyncio
+async def test_store_excludes_other_branches_but_not_other_pages(tmp_path):
+    async with running(tmp_path, page_source=SCOPED_PAGE) as server:
+        app = server.applications["demo"]
+        app.entered, app.release = threading.Event(), threading.Event()
+        app.waiting, app.acquired = threading.Event(), threading.Event()
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=server), base_url="http://test:8000"
+        ) as client:
+            a, _ = await open_page(client, "/demo/pages")
+            b, _ = await open_page(client, "/demo/pages")
+            tasks = [asyncio.create_task(scoped_rpc(client, a, "hold"))]
+            try:
+                assert await asyncio.to_thread(app.entered.wait, 2)
+                tasks.append(asyncio.create_task(scoped_rpc(client, a, "other_branch")))
+                assert await asyncio.to_thread(app.waiting.wait, 2)
+                reply = await asyncio.wait_for(scoped_rpc(client, b, "visit", write="free"), 2)
+                assert reply["value"] == "free"
+                assert not app.acquired.is_set()
+            finally:
+                app.release.set()
+                results = await asyncio.gather(*tasks)
+            assert all(r["value"] for r in results), results
+            assert app.acquired.is_set()
+
+@pytest.mark.asyncio
+async def test_websocket_change_waits_for_rpc_store_access(tmp_path):
+    async with running(tmp_path, page_source=SCOPED_PAGE) as server:
+        app = server.applications["demo"]
+        app.entered, app.release = threading.Event(), threading.Event()
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=server), base_url="http://test:8000"
+        ) as client:
+            pid, cookie = await open_page(client, "/demo/pages")
+            await scoped_rpc(client, pid, "visit", write="start")
+            async with channel(server, cookie, pid, prefix="/demo/pages") as (_, send, recv):
+                await send(dict(op="subscribe", binderId="a", path="record"))
+                assert from_tytx((await recv())["text"])["op"] == "snapshot"
+                task = asyncio.create_task(scoped_rpc(client, pid, "hold"))
+                try:
+                    assert await asyncio.to_thread(app.entered.wait, 2)
+                    assert from_tytx((await recv())["text"])["value"] == "inside"
+                    await send(dict(op="change", binderId="a", path="value",
+                                    evt="upd_value", value="socket", attr={}))
+                    await send(dict(op="subscribe", binderId="b", path="record"))
+                    snapshot = asyncio.create_task(recv())
+                    assert not (await asyncio.wait([snapshot], timeout=.05))[0]
+                finally:
+                    app.release.set()
+                    await task
+                assert from_tytx((await snapshot)["text"])["op"] == "snapshot"
+                assert (await scoped_rpc(client, pid, "visit"))["value"] == "socket"

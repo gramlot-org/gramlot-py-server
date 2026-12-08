@@ -1,3 +1,5 @@
+import asyncio
+import threading
 import datetime
 import json
 import re
@@ -599,3 +601,26 @@ async def test_page_storage_is_the_storage_of_the_kajenn_server(tmp_path):
             response = await client.post("/gramlot/rpc", content=envelope(opened, name, content_type="data"),
                                          headers=RPC_HEADERS)
             assert json.loads(response.text)["value"] == value
+
+@pytest.mark.asyncio
+async def test_independent_sync_requests_can_meet_in_the_pool(tmp_path):
+    (tmp_path / "index.py").write_text("""from gramlot import Page as BasePage, endpoint
+class Page(BasePage):
+    def main(self, root): root.div()
+    @endpoint
+    def meet(self):
+        return self.application.rendezvous.wait(timeout=4)
+""")
+    server = site(tmp_path)
+    async with client_for(server) as client:
+        server.applications["pages"].rendezvous = threading.Barrier(2)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=server), base_url="http://test/page"
+        ) as other:
+            async def visit(sender):
+                pid = page_id_of(await sender.get("/"))
+                response = await sender.post("/gramlot/rpc", headers=RPC_HEADERS,
+                    content=envelope(pid, "meet", content_type="data"))
+                return from_tytx(response.text)["value"]
+
+            assert sorted(await asyncio.gather(visit(client), visit(other))) == [0, 1]

@@ -33,6 +33,14 @@ class _KajennFileServer(_CollectionFileServer):
     server keeps no identity: HTTP supplies it per request, WebSocket at handshake.
     """
 
+    async def _run(self, request, owner, identity, response):
+        execution = self._database_access._execution
+        token = execution.set((owner, request["pageId"]))
+        try:
+            return await super()._run(request, owner, identity, response)
+        finally:
+            execution.reset(token)
+
     async def _invoke(self, function, *args, **kwargs):
         return await self._database_access._invoke_page(function, *args, **kwargs)
 
@@ -58,30 +66,47 @@ class _KajennFileServer(_CollectionFileServer):
 
 
 class _KajennOperations:
-    """Serialize store callbacks and release databases on their owning worker."""
+    """Bind the execution to its request. Live Bags are guarded by their stores."""
 
-    def _init_operations(self, lock=None):
-        self._operation_lock = lock if lock is not None else asyncio.Lock()
+    def _init_operations(self):
         self._execution = ContextVar("gramlot_kajenn_execution", default=None)
+        self._page_workers = {}
+
+    async def _close_page(self, page_id, owner):
+        """Drain this page's pool jobs without serializing independent requests."""
+        key = (owner, page_id)
+        server = self.gramlot_server
+        while True:
+            if workers := self._page_workers.get(key):
+                await asyncio.wait(tuple(workers))
+                continue
+            record = server._pages.get(page_id)
+            if record is None or record[2] != owner:
+                return
+            store = server._page_stores.get(page_id)
+            if store is None:
+                return await super()._close_page(page_id, owner)
+            async with store.lock:
+                if key not in self._page_workers:
+                    return await super()._close_page(page_id, owner)
 
     @asynccontextmanager
     async def _operation(self, *, register=False):
-        async with self._operation_lock:
-            token = self._execution.set(True)
-            call = self.server.requests.register({
-                "type": "websocket", "path": self.mount_path + "/gramlot/store",
-            }) if register else None
+        token = self._execution.set(True)
+        call = self.server.requests.register({
+            "type": "websocket", "path": self.mount_path + "/gramlot/store",
+        }) if register else None
+        try:
+            yield
+        finally:
             try:
-                yield
+                if call is not None:
+                    try:
+                        await call.run_cleanups()
+                    finally:
+                        self.server.requests.unregister(call)
             finally:
-                try:
-                    if call is not None:
-                        try:
-                            await call.run_cleanups()
-                        finally:
-                            self.server.requests.unregister(call)
-                finally:
-                    self._execution.reset(token)
+                self._execution.reset(token)
 
     def _store_request(self):
         return self._operation(register=True)
@@ -99,25 +124,23 @@ class _KajennOperations:
                 finally:
                     self.server.release_databases(self.server.requests.current)
             worker = asyncio.create_task(self.server.run_sync(run))
+            key = self._execution.get()
+            if isinstance(key, tuple):
+                self._page_workers.setdefault(key, set()).add(worker)
             try:
                 result = await asyncio.shield(worker)
             except asyncio.CancelledError:
                 # A Python worker cannot be interrupted; drain it before releasing
-                # its operation and allowing another mutation of the live Bags.
+                # its request resources or a delegated store lock.
                 await self._drain(asyncio.gather(worker, return_exceptions=True))
                 raise
-        if not inspect.isawaitable(result):
-            return result
-        self._operation_lock.release()
-        try:
-            return await result
-        finally:
-            waiter = asyncio.create_task(self._operation_lock.acquire())
-            try:
-                await asyncio.shield(waiter)
-            except asyncio.CancelledError:
-                await self._drain(waiter)
-                raise
+            finally:
+                if isinstance(key, tuple):
+                    workers = self._page_workers[key]
+                    workers.remove(worker)
+                    if not workers:
+                        del self._page_workers[key]
+        return await result if inspect.isawaitable(result) else result
 
     @staticmethod
     async def _drain(task):

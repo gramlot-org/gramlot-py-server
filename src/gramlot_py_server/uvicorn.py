@@ -63,30 +63,25 @@ class _AsgiWebSocket:
 
 
 class _UvicornFileServer(_CollectionFileServer):
-    """Store code runs on worker threads, one function at a time across the sockets."""
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._store_mutations = asyncio.Lock()
+    """Use the destination store's lock across all of its sockets."""
 
     async def _invoke_store(self, function, *args, **kwargs):
-        """Run synchronous store recipes off-loop, serially across this host's sockets."""
-        async with self._store_mutations:
-            worker = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
-            try:
-                return await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                # Drain a non-interruptible Python worker before closing its Bags.
-                while not worker.done():
-                    try:
-                        await asyncio.shield(worker)
-                    except asyncio.CancelledError:
-                        continue
-                    except Exception:
-                        break
-                if not worker.cancelled():
-                    worker.exception()
-                raise
+        """Keep the caller's store lock until the worker has finished."""
+        worker = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # Drain a non-interruptible Python worker before closing its Bags.
+            while not worker.done():
+                try:
+                    await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    break
+            if not worker.cancelled():
+                worker.exception()
+            raise
 
 
 class Application(_AsgiUploadAdapter):

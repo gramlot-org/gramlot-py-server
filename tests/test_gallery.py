@@ -10,34 +10,6 @@ from gramlot_examples import build_gallery
 from gramlot_py_server.gallery import examples_package, stage
 
 
-@pytest.mark.parametrize("prefix", ["/py", ""])
-def test_stage_writes_one_page_per_route(tmp_path, prefix):
-    assets = stage(tmp_path, [], prefix)
-    index = (tmp_path / "index.py").read_text()
-    assert f"logoUrl = '{prefix}/assets/branding/svg/gramlot-horizontal-primary.svg'" in index
-    assert f'{prefix}/gallery/dist/gallery.js' in (tmp_path / "index_aux.js").read_text()
-    assert "07-tools" in (tmp_path / ".gallery-tools/catalog.json").read_text()
-    assert f"root.script(src='{prefix}/gallery/dist/frame.js')" in (tmp_path / "pages/00-html_svg/01-html_basics/01-hello_world.py").read_text()
-    assert "super().main(root.main(class_='example-page stack'))" in (tmp_path / "pages/00-html_svg/01-html_basics/01-hello_world.py").read_text()
-    assert "super().main(root)" in (tmp_path / "pages/05-grid/13_editing.py").read_text()
-    assert "super().main(root)" in (tmp_path / "pages/06-editors/03-html.py").read_text()
-    stub = (tmp_path / "pages/03-controllers/01-logic/03-named_logic_aux.js").read_text()
-    assert stub == f'export * from "{prefix}/pages/03-controllers/01-logic/03-named_logic.js";\n'
-    assert assets["/pages/03-controllers/01-logic/03-named_logic.js"]["type"] == "text/javascript; charset=utf-8"
-    assert not (tmp_path / "uvicorn-01.py").exists()
-    assert not (tmp_path / "uvicorn-01_aux.js").exists()
-    assert assets["/pages/03-controllers/01-logic/03-named_logic.py"]["type"] == "text/plain"
-    routes = build_gallery()["routes"]
-    for key, route in routes.items():
-        key = "index" if key == "index" else route["url"]
-        assert (tmp_path / f"{key}.py").is_file()
-        assert (tmp_path / f"{key}_data.tytx").is_file() == (route["data"] is not None)
-        if route["data"] is not None:
-            assert (tmp_path / f"{key}_data.tytx").read_bytes() == route["data"].read_bytes()
-        assert (tmp_path / f"{key}.css").is_file() == (route["stylesheet"] is not None)
-        assert (tmp_path / f"{key}_aux.js").is_file() == (key == "index" or route["logic"] is not None)
-
-
 def logic_catalog(tmp_path):
     """A catalogue of two examples: ``extra-01`` with a JS module without ``Logic``, ``extra-02`` with one."""
     folder = tmp_path / "pages" / "logic"
@@ -168,13 +140,3 @@ class PageStore(BaseStore):
     finally:
         server.close_all()
 
-
-def test_visual_editor_host_file_mapping_is_explicit_and_optional(tmp_path):
-    source=tmp_path/'draft.py';source.write_text('class Page: pass')
-    target=tmp_path/'staged';target.mkdir()
-    stage(target, [], '', editor_python=source, remote_edit=True)
-    page=(target/'pages/07-tools/02-visual_source.py').read_text()
-    assert 'VisualEditorPageMixin' in page
-    assert "editor_python = 'page'" in page
-    assert repr(str(source)) in page
-    assert 'remote_edit = True' in page

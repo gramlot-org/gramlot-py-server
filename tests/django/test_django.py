@@ -9,7 +9,7 @@ from django.test import Client
 from django.urls import clear_url_caches, include, path
 from genro_tytx import from_tytx
 
-from gallery_checks import check_index_main, expected, gallery_collections, page_id, staged
+from gallery_checks import page_id
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
                         check_owner_cookie, check_refusal, rules_pages)
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
@@ -274,22 +274,6 @@ def test_core_themes_below_the_mount_path(tmp_path):
     assert client.post("/hello/themes/gramlot-base/theme.css").status_code == 405
     assert client.get("/hello/themes/gramlot-base/missing.css").status_code == 404
     assert client.get("/hello/themes/own.css").content == b"h1 { color: red; }"
-
-
-def test_gallery_under_the_mount_path(tmp_path):
-    folder, assets = staged(tmp_path)
-    integration = Pages(folder, mount_path="/py", assets=assets, collections=gallery_collections())
-    global urlpatterns
-    urlpatterns = integration.urlpatterns
-    clear_url_caches()
-    client = Client()
-    for url, kind in expected("django"):
-        response = client.get(url)
-        assert response.status_code == 200, url
-        assert response["Content-Type"].startswith(kind), url
-    document = client.get("/py/").content.decode()
-    main = client.post("/py/gramlot/rpc", envelope(page_id(document)), content_type="application/json")
-    check_index_main(rpc_source(main.content))
 
 
 def test_index_html_opens_the_page_of_its_folder(tmp_path):

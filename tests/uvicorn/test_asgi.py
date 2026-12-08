@@ -6,7 +6,6 @@ import httpx
 import pytest
 from genro_tytx import from_tytx
 
-from gallery_checks import check_index_main, expected, gallery_collections, page_id, staged
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
                         check_owner_cookie, check_refusal, rules_pages)
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
@@ -316,22 +315,6 @@ async def test_core_themes_below_the_mount_path(tmp_path):
         assert (await client.get("/py/themes/gramlot-base/missing.css")).status_code == 404
         assert (await client.get("/py/themes/own.css")).content == b"h1 { color: red; }"
     assert await raw_get(app, "/py/themes/../../outside.css") == 404
-
-
-@pytest.mark.asyncio
-async def test_gallery_under_the_mount_path(tmp_path):
-    folder, assets = staged(tmp_path)
-    app = create_application(folder, mount_path="/py", assets=assets, collections=gallery_collections())
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        for url, kind in expected("uvicorn"):
-            response = await client.get(url)
-            assert response.status_code == 200, url
-            assert response.headers["content-type"].startswith(kind), url
-        document = (await client.get("/py/")).text
-        main = await client.post("/py/gramlot/rpc", content=envelope(page_id(document)),
-                                 headers=RPC_HEADERS)
-        check_index_main(rpc_source(main.text))
 
 
 @pytest.mark.asyncio

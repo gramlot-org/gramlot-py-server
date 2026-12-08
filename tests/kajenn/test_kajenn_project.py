@@ -10,7 +10,7 @@ from rpc_checks import RPC_HEADERS, envelope, rpc_source
 @pytest.mark.asyncio
 async def test_new_project_serves_the_page_and_its_logic(new_project, capsys, source_tags, page_id):
     folder, module = new_project("kajenn", "config.py")
-    check_files(folder, "config.py", "gramlot-py-server[kajenn]>=0.2.11", "kajenn serve config.py --port 8000",
+    check_files(folder, "config.py", "gramlot-py-server[kajenn]", "kajenn serve config.py --port 8000",
                 capsys.readouterr().out)
     server = AsgiServer(config=module.Site)
     transport = httpx.ASGITransport(app=server)

@@ -4,7 +4,7 @@
 
 ```sh
 python -m venv .venv
-.venv/bin/pip install "gramlot>=0.5.0,<0.6.0" -e ".[uvicorn,django,flask,fastapi,kajenn,gallery,test]"
+.venv/bin/pip install --upgrade gramlot -e ".[uvicorn,django,flask,fastapi,kajenn,gallery,test]"
 .venv/bin/pip install ruff mypy      # lint and type checks, configured in pyproject.toml
 .venv/bin/pip install -e ".[docs]"   # documentation only
 git config core.hooksPath hooks

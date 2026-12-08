@@ -21,7 +21,7 @@ Block ID: **GP-505-005**.
 python -m pip install "gramlot-py-server[kajenn]"
 ```
 
-The extra `kajenn` installs `kajenn>=0.6.0`, which provides the command
+The extra `kajenn` installs `kajenn`, which provides the command
 `kajenn`.
 
 <a id="gp-505-010"></a>
@@ -567,7 +567,7 @@ local development increment and do not constitute a release or deployment.
 Block ID: **GP-505-050**.
 
 Choose `gramlot_py_server.kajennspa.Application` when a Kajenn application
-owns a browser visit and its tabs. Install `gramlot-py-server[kajennspa]>=0.3.32` to select Kajenn 0.10.1 or later and Gramlot 0.3.41 or later. In a Kajenn
+owns a browser visit and its tabs. Install `gramlot-py-server[kajennspa]` to include the Kajenn adapter. In a Kajenn
 configuration recipe, mount the application and point it at your pages folder:
 
 ```python

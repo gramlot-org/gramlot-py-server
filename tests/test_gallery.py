@@ -5,7 +5,6 @@ import subprocess
 import sys
 
 import pytest
-from gramlot.server import GramlotFileServer
 from gramlot_examples import build_gallery
 
 from gramlot_py_server.gallery import examples_package, stage
@@ -35,6 +34,7 @@ def test_stage_accepts_logic_modules_with_and_without_logic(tmp_path):
     assert assets["/pages/logic/01_plain.js"]["type"] != "text/javascript; charset=utf-8"
     assert (pages / "pages/logic/02_logic.js").read_text() == 'export * from "/py/pages/logic/02_logic.js";\n'
     assert assets["/pages/logic/02_logic.js"]["type"] == "text/javascript; charset=utf-8"
+    from gramlot.server import GramlotFileServer
     server = GramlotFileServer(pages)
     for name, js in (("01_plain", []), ("02_logic", [{"url": "/pages/logic/02_logic.js", "group": None}])):
         page = f"pages/logic/{name}"

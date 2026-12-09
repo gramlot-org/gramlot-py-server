@@ -109,7 +109,7 @@ runtime URL, and one `<script type="module" nonce="…">`. The script imports `P
 the runtime URL and runs it with
 `{"config": {"pageId", "rpcUrl", "closeUrl", "rootId", "capabilities", "nameSyntax"},
 "resources": {"css": [url…], "js": [{"url", "group"}…]}}`. `config` also has
-`devices`, `locale` and `timeZone` when the page declares them; `resources` also
+`locale` and `timeZone` when the page declares them; `resources` also
 has `collections` when the adapter has them. The URLs carry the
 mount prefix; Uvicorn advertises `["upload"]`, Kajenn advertises `["auth", "upload"]`, and the other adapters advertise `[]`. `nameSyntax` is the syntax of a method name that
 the core server declares. `css` starts with the theme of the page (the base

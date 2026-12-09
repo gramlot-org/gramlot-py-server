@@ -5,7 +5,7 @@ A host serves the gallery with an adapter (GE-010 section 025 of
 ``gramlot-examples``). ``stage`` writes a pages folder with one page per route:
 ``index.py``, the gallery page with the catalogues and its URLs under the mount
 path, and for each example ``<key>.py``, which appends ``frame.js``, its
-stylesheet ``<key>.css`` and ``<key>_aux.js``, which re-exports every name of the
+stylesheet ``<key>.css`` and ``<key>.js``, which re-exports every name of the
 logic module from its URL (``export *``): ``Logic`` when the module exports it, nothing
 when it does not, as the core allows. The adapter serves the ``assets`` of
 ``build_gallery`` under the same mount path, each logic module as JavaScript.
@@ -90,7 +90,7 @@ def stage_tools(folder, *, remote_edit=False):
         '        file_system_tree(pane, datapath=".browser")\n'
         '        pane.dataController("this.SET(\'.browser.requestedRoot\', root)",\n'
         f'                            root={str(documents)!r}, _onStart=True)\n', encoding="utf-8")
-    (tools / "02-directory_tree_aux.js").write_text(
+    (tools / "02-directory_tree.js").write_text(
         'export {FileSystemLogic as Logic} from "@gramlot/gramlot";\n', encoding="utf-8")
     introduction = (
         "# Tools and IDE\n\n"
@@ -124,8 +124,8 @@ def stage(folder: Path, catalogs: list[tuple[Path, Path]], prefix: str, serverle
     # Tools open as workspace pages, without the lesson's explanation/code split.
     for name in ("index", "02-directory_tree"):
         tool = routes[f"pages/07-tools/{name}"]
-        tool["logic"] = tool["page"].with_name(f"{name}_aux.js")
-        assets[f"/pages/07-tools/{name}_aux.js"] = {"file": tool["logic"], "type": JAVASCRIPT}
+        tool["logic"] = tool["page"].with_name(f"{name}.js")
+        assets[f"/pages/07-tools/{name}.js"] = {"file": tool["logic"], "type": JAVASCRIPT}
     url_of = {Path(asset["file"]).resolve(): url for url, asset in assets.items()}
     gallery_page = Path(examples.__file__).resolve().parent / "gallery" / "page.py"
     listed = [(str(catalog), str(pages)) for catalog, pages in catalogs]
@@ -139,7 +139,7 @@ def stage(folder: Path, catalogs: list[tuple[Path, Path]], prefix: str, serverle
         stream.write("\nfrom gramlot_py_server.gallery.source_editing import GallerySourceEditing\n")
         stream.write("\nclass Page(GallerySourceEditing, Page):\n")
         stream.write(f"    remote_edit = {remote_edit!r}\n")
-    (folder / "index_aux.js").write_text(f"export {{Logic}} from {json.dumps(prefix + '/gallery/dist/gallery.js')};\n")
+    (folder / "index.js").write_text(f"export {{Logic}} from {json.dumps(prefix + '/gallery/dist/gallery.js')};\n")
     gallery_urls = {key: prefix + "/" + route["url"] for key, route in routes.items() if key != "index"}
     for key, route in routes.items():
         if key == "index":
@@ -170,7 +170,9 @@ def stage(folder: Path, catalogs: list[tuple[Path, Path]], prefix: str, serverle
             if url is None:
                 raise ValueError(f"The logic module of {key} is not a gallery asset: {route['logic']}")
             assets[url] = {**assets[url], "type": JAVASCRIPT}
-            (folder / f"{key}_aux.js").write_text(f"export * from {json.dumps(prefix + url)};\n")
+            # The core loads ``<key>.js`` as the automatic file of the page. When its URL is
+            # the URL of the logic asset, the adapter serves the asset: assets come before companions.
+            (folder / f"{key}.js").write_text(f"export * from {json.dumps(prefix + url)};\n")
     return assets
 
 

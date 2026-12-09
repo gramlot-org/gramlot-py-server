@@ -155,8 +155,9 @@ class Adapter:
     relative URLs.
 
     GET and HEAD serve a ``.css`` or ``.js`` file whose real path is below the
-    pages folder: the companions of ``GramlotFileServer`` (stylesheet, page module or
-    ``_aux.js`` with the page ``Logic``) and ``Page.css`` files placed there.
+    pages folder: the companions of ``GramlotFileServer`` (stylesheet, page module, or the
+    automatic JavaScript file that ``Page.js_auto_requires`` names, ``foo.js`` by default)
+    and ``Page.css`` files placed there.
     Every other file of the folder is not served.
 
     ``<path>/index.html`` opens the page ``<path>`` and ``/index.html`` the index,

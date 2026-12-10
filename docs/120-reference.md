@@ -24,7 +24,7 @@ Module functions, outside `__all__`:
 - `create_application(pages, **options) -> Application`: builds the
   application. `options` are those of `Application`.
 - `Application(pages, *, mount_path="", page_ttl=1800, max_pages=1000,
-  content_security_policy=None, library_source="cdn", assets=None, collections=())`:
+  content_security_policy=None, library_source="cdn", assets=None, site_icons=None, site_icon_directory=None, collections=())`:
   the ASGI callable,
   a subclass of `gramlot_py_server.base.Adapter` (section 020). It handles the
   `http` and `lifespan` scopes. Any other scope type raises `ValueError`
@@ -35,6 +35,8 @@ Module functions, outside `__all__`:
   - `mount_path`: the normalized prefix (`""` or `/py`).
   - `content_security_policy`: the configured policy or `None`.
   - `assets`: the map of URLs to files, `{}` when not given.
+  - `site_icons`: the initial icon selection with `sets`, `names` and `assets`.
+  - `site_icon_directory`: private directory for shared site selections and per-theme icon presets.
   - `shutdown()`: forgets every open page.
 
 The adapter does not expose the option `css_theme` of `GramlotServer`: the base
@@ -130,7 +132,7 @@ The five adapters inherit from `base.Adapter`, which writes the HTTP rules of th
 Part B, once. Its names are common to every adapter:
 
 - `Adapter(pages, *, mount_path="", page_ttl=1800, max_pages=1000,
-  content_security_policy=None, library_source="cdn", assets=None, collections=())`:
+  content_security_policy=None, library_source="cdn", assets=None, site_icons=None, site_icon_directory=None, collections=())`:
   builds `gramlot_server` from `server_class(pages, page_ttl=…, max_pages=…,
   collections=…, library_source=…)`. `server_class` is `GramlotFileServer`; the Kajenn adapter
   replaces it with a subclass that has the capability `auth`. Other keyword

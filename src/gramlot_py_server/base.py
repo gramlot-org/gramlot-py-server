@@ -229,6 +229,8 @@ class Adapter:
         content_security_policy: str | None = None,
         library_source: str = "cdn",
         assets: dict[str, dict[str, Any]] | None = None,
+        site_icons: dict | None = None,
+        site_icon_directory: str | Path | None = None,
         collections: Any = (),
         reload: bool = False,
         **kwargs: Any,
@@ -246,6 +248,8 @@ class Adapter:
         self.gramlot_server = self.server_class(
             pages, page_ttl=page_ttl, max_pages=max_pages, collections=collections,
             reload=reload, collection_resources=self.collection_resources, library_source=library_source,
+            **({"site_icon_directory": site_icon_directory} if site_icon_directory is not None else {}),
+            **({"site_icons": site_icons} if site_icons is not None else {}),
         )
         self.gramlot_server.initialize_collections()
         self.gramlot_server.application = self

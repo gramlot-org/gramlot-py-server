@@ -23,6 +23,12 @@ def test_mount_path_is_normalised(tmp_path):
     assert base.Adapter(tmp_path, mount_path="/a/b/").mount_path == "/a/b"
 
 
+def test_site_icon_configuration_reaches_the_core(tmp_path):
+    icons = {"sets": ["sport"], "names": ["bus"], "assets": {"crest": "assets/crest.svg"}}
+    app = base.Adapter(tmp_path, site_icons=icons)
+    assert app.gramlot_server.site_icons == icons
+
+
 def test_every_reply_carries_cache_control_no_store(adapter):
     replies = [
         adapter.reply(200, "ok"),

@@ -68,12 +68,12 @@ class Application(FastAPI):
 
     def __init__(self, pages: str | Path, *, mount_path: str = "", page_ttl: float = 1800,
                  max_pages: int = 1000, content_security_policy: str | None = None,
-                 library_source: str = "cdn", assets: dict | None = None, collections=(),
+                 library_source: str = "cdn", assets: dict | None = None, site_icons: dict | None = None, site_icon_directory: str | Path | None = None, collections=(),
                  **fastapi_options) -> None:
         super().__init__(**fastapi_options)
         self.gramlot_pages = mount_pages(
             self, pages, mount_path=mount_path, page_ttl=page_ttl, max_pages=max_pages,
-            content_security_policy=content_security_policy, library_source=library_source,
+            content_security_policy=content_security_policy, library_source=library_source, site_icons=site_icons, site_icon_directory=site_icon_directory,
             assets=assets, collections=collections,
         )
 

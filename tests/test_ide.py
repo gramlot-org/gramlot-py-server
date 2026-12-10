@@ -69,6 +69,22 @@ def test_ide_staging_rejects_invalid_roots_and_existing_pages(tmp_path):
     stage_ide(pages, roots=[documents])
     with pytest.raises(FileExistsError):
         stage_ide(pages, roots=[documents])
+    (pages / "index.py").unlink()
+    with pytest.raises(FileExistsError):
+        stage_ide(pages, roots=[documents])
+
+
+def test_ide_logic_is_the_automatic_file_of_the_page(tmp_path):
+    """The core loads the file of ``Page.js_auto_requires`` as the page Logic: ``index.js``."""
+    documents = tmp_path / "docs"
+    documents.mkdir()
+    pages = tmp_path / "pages"
+    stage_ide(pages, roots=[documents])
+    assert (pages / "index.js").read_text() == 'export {IdeLogic as Logic} from "@gramlot/gramlot";\n'
+    assert not (pages / "index_aux.js").exists()
+    server = GramlotFileServer(pages)
+    resources = server.resolve_resources("index", server.resolve_page("index"))
+    assert resources["js"] == [{"url": "/index.js", "group": None}]
 
 
 def test_gallery_copies_documents_without_installation_caches(tmp_path, monkeypatch):

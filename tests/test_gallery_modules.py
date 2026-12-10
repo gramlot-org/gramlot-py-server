@@ -24,7 +24,7 @@ def test_module_wrappers_keep_companions_and_use_one_theme_payload(tmp_path):
     resources = stage_module(target,pages=source,assets=assets,prefix='/mobile-application',frame_script_url='/gallery/dist/frame.js',catalog_file=catalog)
     assert set(resources) == {'/catalog.json','/app.js','/index.js','/index.css','/device-provider.js','/barcode-test.png','/barcode-test-code128.png'}
     assert '/private-key.p8' not in resources
-    assert (target / 'app_aux.js').read_text() == "export * from '/mobile-application/app.js';\n"
+    assert (target / 'app.js').read_text() == "export * from '/mobile-application/app.js';\n"
     spec = importlib.util.spec_from_file_location('module_test_app',target/'app.py')
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     page=module.Page()

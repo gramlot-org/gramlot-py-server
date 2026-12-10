@@ -30,10 +30,15 @@ def test_stage_accepts_logic_modules_with_and_without_logic(tmp_path):
     pages = tmp_path / "staged"
     pages.mkdir()
     assets = stage(pages, logic_catalog(tmp_path), "/py")
-    assert not (pages / "pages/logic/01_plain_aux.js").exists()
+    assert not (pages / "pages/logic/01_plain.js").exists()
     assert assets["/pages/logic/01_plain.js"]["type"] != "text/javascript; charset=utf-8"
-    assert (pages / "pages/logic/02_logic_aux.js").read_text() == 'export * from "/py/pages/logic/02_logic.js";\n'
+    assert (pages / "pages/logic/02_logic.js").read_text() == 'export * from "/py/pages/logic/02_logic.js";\n'
     assert assets["/pages/logic/02_logic.js"]["type"] == "text/javascript; charset=utf-8"
+    from gramlot.server import GramlotFileServer
+    server = GramlotFileServer(pages)
+    for name, js in (("01_plain", []), ("02_logic", [{"url": "/pages/logic/02_logic.js", "group": None}])):
+        page = f"pages/logic/{name}"
+        assert server.resolve_resources(page, server.resolve_page(page))["js"] == js
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to import the staged modules")
@@ -42,9 +47,9 @@ def test_staged_companions_import_with_and_without_logic(tmp_path):
     pages = tmp_path / "staged"
     pages.mkdir()
     stage(pages, logic_catalog(tmp_path), tmp_path.as_uri())
-    assert not (pages / "pages/logic/01_plain_aux.js").exists()
+    assert not (pages / "pages/logic/01_plain.js").exists()
     script = (
-        f"const logic = await import({(pages / 'pages/logic/02_logic_aux.js').as_uri()!r});\n"
+        f"const logic = await import({(pages / 'pages/logic/02_logic.js').as_uri()!r});\n"
         "console.log(JSON.stringify([typeof logic.Logic, new logic.Logic().twice(4)]));\n"
     )
     result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=False)

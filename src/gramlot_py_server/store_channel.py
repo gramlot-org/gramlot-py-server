@@ -34,8 +34,10 @@ class _StoreChannel:
     async def serve(self, socket, scope, *, owner, path, disconnect_error, identity=None, resolve_identity=None):
         """One primary socket multiplexes owned page stores and asynchronous RPC.
 
-        ``identity`` is the identity of every RPC call. A host that gives ``resolve_identity``, an async
-        callable with no argument, has it called for each RPC call instead: the call runs with its answer.
+        ``identity`` is the trusted identity of the socket. Each attached store gives it as
+        ``request_identity`` while the socket serves it, and every RPC call receives it. A host that
+        gives ``resolve_identity``, an async callable with no argument, has it called for each RPC call
+        instead: the call runs with its answer.
         """
         async with self.request_context():
             headers = {key.lower(): value for key, value in scope.get("headers", [])}
@@ -113,7 +115,8 @@ class _StoreChannel:
         incoming = writer = None
         try:
             async with self.request_context():
-                self.gramlot_server.connect_page_channel(page_id, lambda wire: deliver(wire, page_id), owner=owner)
+                self.gramlot_server.connect_page_channel(
+                    page_id, lambda wire: deliver(wire, page_id), owner=owner, identity=identity)
                 await socket.accept()
             incoming = asyncio.create_task(socket.receive_text())
             writer = asyncio.create_task(write_updates())
@@ -150,7 +153,8 @@ class _StoreChannel:
                         if target in self._store_channels:
                             raise ValueError("Page already has a store channel")
                         target_store = self.gramlot_server.page_store(target, owner=owner)
-                        self.gramlot_server.connect_page_channel(target, lambda wire, target=target: deliver(wire, target), owner=owner)
+                        self.gramlot_server.connect_page_channel(
+                            target, lambda wire, target=target: deliver(wire, target), owner=owner, identity=identity)
                         pages[target] = (target_store, set())
                         self._store_channels[target] = pages
                         incoming = asyncio.create_task(socket.receive_text())

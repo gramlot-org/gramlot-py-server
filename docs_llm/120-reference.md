@@ -171,6 +171,8 @@ An adapter adds its routes, the translation of its framework request into a
 
 Block ID: **GP-120-025**.
 
-Uvicorn `Application` supports the shared upload control protocol and accepts an optional `identity_provider`: a synchronous or asynchronous callable receiving the ASGI scope and returning the trusted identity for each RPC or binary upload request. The application owns authentication and record permissions. Without a provider the identity is `None`.
+Uvicorn `Application` supports the shared upload control protocol and accepts an optional `identity_provider`: a synchronous or asynchronous callable receiving the ASGI scope and returning the trusted identity for each RPC or binary upload request, and for each store WebSocket. The application owns authentication and record permissions. Without a provider the identity is `None`.
+
+Every adapter passes the identity of the store WebSocket to `GramlotServer.connect_page_channel`. Each PageStore that the socket serves, the primary page and each attached page, gives it as `request_identity` while the socket is open. Kajenn gives the avatar of the socket; Uvicorn gives the result of `identity_provider`. The PageStore `application` is the application of the page, as `Page.application`: under Kajenn it is the Kajenn `Application`. A `ChatPageStore` uses both to act as the user who wrote the message.
 
 The adapter streams bounded chunks to the application target. Its registry is process-local and does not survive a restart or coordinate multiple workers. It requests cleanup at page close, expiration and ASGI shutdown; an uncertain outcome is never proof that a file was not saved.

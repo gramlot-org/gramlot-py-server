@@ -42,3 +42,28 @@ async def test_store_worker_cancellation_drains_before_next_mutation():
     await following
     assert mutations == ['first', 'second']
     app.gramlot_server.close_all()
+
+
+async def test_socket_identity_reaches_primary_and_attached_stores():
+    import httpx
+    from page_store_checks import PAGES, channel, open_page
+
+    def identity_provider(scope):
+        headers = dict(scope["headers"])
+        return headers.get(b"x-user", b"").decode() or None
+
+    app = create_application(PAGES, websocket=True, identity_provider=identity_provider)
+    app._store_channel.keep_pages_on_disconnect = True
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        primary, cookie = await open_page(client)
+        child, _ = await open_page(client)
+        owner = client.cookies["gramlot_owner"]
+        stores = [app.gramlot_server.page_store(page, owner=owner) for page in (primary, child)]
+        assert [store.request_identity for store in stores] == [None, None]
+        async with channel(app, cookie, primary, headers=[(b"x-user", b"mario")]) as (_, send, receive):
+            await send(dict(op="attach", pageId=child))
+            await send(dict(op="subscribe", binderId="probe", pageId=child, path="value"))
+            await receive()
+            assert [store.request_identity for store in stores] == ["mario", "mario"]
+        assert [store.request_identity for store in stores] == [None, None]
+    app.gramlot_server.close_all()

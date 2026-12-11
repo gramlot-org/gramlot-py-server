@@ -32,7 +32,11 @@ class _StoreChannel:
             return await self.invoke(store.lock.delegate(function), *args)
 
     async def serve(self, socket, scope, *, owner, path, disconnect_error, identity=None):
-        """One primary socket multiplexes owned page stores and asynchronous RPC."""
+        """One primary socket multiplexes owned page stores and asynchronous RPC.
+
+        ``identity`` is the trusted identity of the socket. RPC calls receive it, and each attached
+        store gives it as ``request_identity`` while the socket serves it.
+        """
         async with self.request_context():
             headers = {key.lower(): value for key, value in scope.get("headers", [])}
             try:
@@ -109,7 +113,8 @@ class _StoreChannel:
         incoming = writer = None
         try:
             async with self.request_context():
-                self.gramlot_server.connect_page_channel(page_id, lambda wire: deliver(wire, page_id), owner=owner)
+                self.gramlot_server.connect_page_channel(
+                    page_id, lambda wire: deliver(wire, page_id), owner=owner, identity=identity)
                 await socket.accept()
             incoming = asyncio.create_task(socket.receive_text())
             writer = asyncio.create_task(write_updates())
@@ -146,7 +151,8 @@ class _StoreChannel:
                         if target in self._store_channels:
                             raise ValueError("Page already has a store channel")
                         target_store = self.gramlot_server.page_store(target, owner=owner)
-                        self.gramlot_server.connect_page_channel(target, lambda wire, target=target: deliver(wire, target), owner=owner)
+                        self.gramlot_server.connect_page_channel(
+                            target, lambda wire, target=target: deliver(wire, target), owner=owner, identity=identity)
                         pages[target] = (target_store, set())
                         self._store_channels[target] = pages
                         incoming = asyncio.create_task(socket.receive_text())

@@ -9,6 +9,9 @@
  * answer to `main` is `not_authorized`, the adapter shows "Access denied" with a "Sign out" control. Every other
  * answer, and every answer to other calls, reaches the page unchanged: only `main` is sent again.
  *
+ * While main is pending Gramlot hides the body and disables pointer events on it. The modal and the retry
+ * panel use the browser's top layer and explicitly accept clicks. Only Gramlot reveals the rest of the page.
+ *
  * The dialog page posts `{type: "kajenn-login", status: "signed-in" | "cancelled"}` to this window. The adapter
  * accepts only a message of its own origin from the frame it opened.
  */
@@ -51,7 +54,7 @@ function openDialog(document) {
     const dialog = document.createElement('dialog');
     dialog.className = 'kajenn-login-dialog';
     dialog.setAttribute('aria-label', 'Sign in');
-    dialog.style.cssText = 'padding:0;border:1px solid rgba(128,128,128,.4);border-radius:12px;'
+    dialog.style.cssText = 'pointer-events:auto;padding:0;border:1px solid rgba(128,128,128,.4);border-radius:12px;'
         + 'box-shadow:0 16px 48px rgba(0,0,0,.55);width:min(26rem,94vw);height:min(34rem,90vh);';
     const frame = document.createElement('iframe');
     frame.title = 'Sign in';
@@ -93,6 +96,11 @@ async function signIn(document) {
         // Cancelled: the session stays anonymous; the build waits until the user asks for the dialog again.
         await new Promise(resolve => {
             const box = panel(document, 'Sign in to open this page.', 'Sign in', () => { box.remove(); resolve(); });
+            box.popover = 'manual';
+            box.style.margin = 'auto';
+            box.style.pointerEvents = 'auto';
+            box.showPopover();
+            box.querySelector('button').focus();
         });
     }
 }

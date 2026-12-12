@@ -204,7 +204,8 @@ Paths below are without the mount.
 | `GET`, `HEAD /<file>.css`, `/<file>.js` | 200 `text/css; charset=utf-8` or `text/javascript; charset=utf-8` when the real path is below the pages folder; 404 `Not found` otherwise |
 | `POST /gramlot/rpc`, `/gramlot/close` | as the [Uvicorn endpoints](120-reference.md) |
 | `POST /gramlot/upload` | Binary body of a prepared upload (GP-505-020). |
-| other methods | 405 `Method not allowed`, with `Allow`: `GET` on a page path, `GET, HEAD` on a file, `POST` on `/gramlot/*` |
+| `GET /gramlot/attachment/<page id>/<ref>` | 200, a committed chat image of a live `ChatPageStore`, only for the owner of the page; `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`; 404 `Unknown attachment` otherwise; other methods 405, `Allow: GET` |
+| other methods | 405 `Method not allowed`, with `Allow`: `GET` on a page path, `GET, HEAD` on a file, `POST` on the other `/gramlot/*` paths |
 
 Declare Source fragments with `@source` and mount them with `remote`;
 use `dataRpc` for endpoint values and `dataRemote` for lazy Data. See

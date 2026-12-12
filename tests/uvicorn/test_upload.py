@@ -5,6 +5,8 @@ import httpx
 import pytest
 from genro_tytx import from_tytx, to_tytx
 
+from gramlot.server.upload import UPLOAD_BLOCK_SIZE
+
 from gramlot_py_server.uvicorn import Application
 from lifespan_transport import LifespanTransport
 
@@ -187,3 +189,72 @@ async def test_upload_in_two_blocks_answers_pending_then_completed(tmp_path):
                                    content=b'b' * 10)
         assert second.status_code == 200
         assert from_tytx(second.text) == {'state':'completed', 'result':{'content':size, 'context':{}, 'fields':{}}}
+
+
+CHAT_PAGE = '''from gramlot import Page as BasePage, ChatPageStore
+class Page(BasePage):
+    def main(self, root): root.div('Chat')
+class PageStore(ChatPageStore):
+    pass
+'''
+
+
+@pytest.mark.asyncio
+async def test_attachment_route_serves_committed_chat_images_only_to_the_page_owner(tmp_path):
+    (tmp_path / 'index.py').write_text(CHAT_PAGE)
+    app = Application(tmp_path, mount_path='/site')
+    transport = LifespanTransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
+        html = (await client.get('/site/')).text
+        config = json.loads(re.search(r'await new PageBootstrap\((.+)\)\.run\(\);</script>', html)[1])['config']
+        page_id = config['pageId']
+
+        async def control(name, params):
+            request = dict(id='r', pageId=page_id, contentType='upload', name=name, params=params)
+            reply = await client.post(config['rpcUrl'], headers={'content-type':'application/json'}, content=to_tytx(request))
+            return from_tytx(reply.text)['value']
+
+        async def attach(name, media, payload):
+            grant = await control('prepare', dict(operation='chat_files.receive', metadata={
+                'name':name, 'mediaType':media, 'size':len(payload), 'fields':{}, 'context':{}}))
+            headers = {'content-type':'application/octet-stream', 'x-gramlot-page-id':page_id,
+                       'x-gramlot-transfer-id':grant['transferId'], 'x-gramlot-upload-token':grant['authorization']}
+            for offset in range(0, len(payload), UPLOAD_BLOCK_SIZE):
+                reply = await client.post(config['uploadUrl'], content=payload[offset:offset + UPLOAD_BLOCK_SIZE],
+                                          headers=headers | {'x-gramlot-upload-offset':str(offset)})
+                assert reply.status_code == 200
+            return from_tytx(reply.text)['result']
+
+        payload = b'\x89PNG\r\n\x1a\n' + bytes(3 * UPLOAD_BLOCK_SIZE)
+        image = await attach('large.png', 'image/png', payload)
+        url = image['url']
+        assert url == f"/site/gramlot/attachment/{page_id}/{image['ref']}"
+        reply = await client.get(url)
+        assert reply.status_code == 200 and reply.content == payload
+        assert reply.headers['content-type'] == 'image/png'
+        assert reply.headers['cache-control'] == 'private, no-store'
+        assert reply.headers['x-content-type-options'] == 'nosniff'
+        assert reply.headers['content-security-policy'] == "default-src 'none'; sandbox"
+        reply = await client.post(url)
+        assert reply.status_code == 405 and reply.headers['allow'] == 'GET'
+
+        text = await attach('notes.txt', 'text/plain', b'plain text')
+        base = f'/site/gramlot/attachment/{page_id}/'
+        for path in (base + text['ref'], base + 'unknown', base + image['ref'] + '/extra',
+                     f"/site/gramlot/attachment/unknown/{image['ref']}"):
+            assert (await client.get(path)).status_code == 404
+        async with httpx.AsyncClient(transport=transport, base_url='http://test') as guest:
+            assert (await guest.get(url)).status_code == 404
+        await client.post(config['closeUrl'], json={'pageId':page_id})
+        assert (await client.get(url)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_attachment_route_answers_404_for_a_page_without_chat_store(tmp_path):
+    (tmp_path / 'index.py').write_text(PAGE)
+    app = Application(tmp_path, websocket=True)
+    transport = LifespanTransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
+        html = (await client.get('/')).text
+        page_id = json.loads(re.search(r'await new PageBootstrap\((.+)\)\.run\(\);</script>', html)[1])['config']['pageId']
+        assert (await client.get(f'/gramlot/attachment/{page_id}/ref')).status_code == 404

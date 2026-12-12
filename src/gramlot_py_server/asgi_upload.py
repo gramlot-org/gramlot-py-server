@@ -5,6 +5,8 @@ import asyncio
 import logging
 
 from genro_tytx import to_tytx
+from gramlot import ChatPageStore
+from gramlot.server import PageExpired
 from gramlot.server.upload import UPLOAD_BLOCK_SIZE, _UploadRegistry
 
 from gramlot_py_server import base
@@ -15,7 +17,7 @@ _SWEEP_INTERVAL = 30
 
 
 class _AsgiUploadAdapter(base.Adapter):
-    """Own the upload registry and consume the ASGI binary channel for a host."""
+    """Own the upload registry and the ASGI binary channel for a host: uploads and chat attachments."""
 
     def _init_uploads(self):
         self.gramlot_server._uploads = _UploadRegistry()
@@ -76,6 +78,33 @@ class _AsgiUploadAdapter(base.Adapter):
             except Exception:
                 pass
             return self.reply(400, "Upload did not complete; query its status")
+
+    async def _attachment(self, relative, method, owner, send):
+        """Serve ``GET /gramlot/attachment/{page_id}/{ref}``: a committed chat image of a page.
+
+        The core writes this URL in the record of each chat image. Only the owner of the live page
+        receives the file. Any other request gets 404, so the reply does not tell which part is wrong.
+        """
+        if method != "GET":
+            return await self._send(send, self.refuse("GET"))
+        try:
+            page_id, ref = relative.removeprefix("/gramlot/attachment/").split("/")
+            store = self.gramlot_server.page_store(page_id, owner=owner)
+            if not isinstance(store, ChatPageStore):
+                return await self._send(send, self.reply(404, "Unknown attachment"))
+            stream, media = store.attachments.open_image(ref)
+        except (ValueError, KeyError, PageExpired):
+            return await self._send(send, self.reply(404, "Unknown attachment"))
+        with stream:
+            await send({"type": "http.response.start", "status": 200, "headers": [
+                (b"content-type", media.encode("ascii")),
+                (b"cache-control", b"private, no-store"),
+                (b"x-content-type-options", b"nosniff"),
+                (b"content-security-policy", b"default-src 'none'; sandbox"),
+            ]})
+            while chunk := await asyncio.to_thread(stream.read, UPLOAD_BLOCK_SIZE):
+                await send({"type": "http.response.body", "body": chunk, "more_body": True})
+            await send({"type": "http.response.body", "body": b""})
 
     async def _sweep_uploads(self):
         while True:

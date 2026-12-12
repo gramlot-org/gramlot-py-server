@@ -82,7 +82,8 @@ immutable`. Error bodies are plain text.
 | other methods on the runtime, themes, assets, companions and `/app.webmanifest` | 405, `Allow: GET, HEAD` |
 | `POST /gramlot/rpc` | body: the request envelope `{"id", "pageId", "contentType", "name", "params"}` as TYTX JSON text, passed to `GramlotServer.call`; 200 `application/json`, the response envelope `{"id", "contentType", "value"}` or `{"id", "contentType", "error": {"code", "name", "message"}}`; 400 `Invalid envelope` when `call` raises `InvalidRequest` |
 | `POST /gramlot/close` | body `{"pageId": "…"}`; 200 `{"ok": true}`; 400 `Invalid JSON request` otherwise |
-| other methods on `/gramlot/*` | 405, `Allow: POST` |
+| `GET /gramlot/attachment/<page id>/<ref>` | 200, a committed chat image of a live `ChatPageStore`, only for the owner of the page; `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`; 404 `Unknown attachment` otherwise; other methods 405, `Allow: GET` |
+| other methods on the other `/gramlot/*` paths | 405, `Allow: POST` |
 
 Declare Source fragments with `@source` and mount them with `remote`;
 use `dataRpc` for endpoint values and `dataRemote` for lazy Data. See

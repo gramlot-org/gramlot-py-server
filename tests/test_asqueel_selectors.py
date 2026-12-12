@@ -14,7 +14,7 @@ from kajenn.config.templates import DefaultConfiguration
 from gramlot_py_server.db.asqueel import AsqueelSelect
 from selector_fixture import create_database, selection_provider
 from gramlot_py_server.kajenn import Application
-from rpc_checks import RPC_HEADERS, envelope
+from rpc_checks import RPC_HEADERS, envelope, server_message
 
 
 @pytest.fixture
@@ -138,13 +138,13 @@ class Page(DatabaseSelectors, BasePage):
         assert document.status_code == 200
         page_id = re.search(r'"pageId":"([^"]+)"', document.text).group(1)
         source = await client.post("/gramlot/rpc", headers=RPC_HEADERS, content=envelope(page_id))
-        assert "gramlot-db-select" in source.json()["value"]
+        assert "gramlot-db-select" in source.text
 
         async def select(**parameters):
             response = await client.post("/gramlot/rpc", headers=RPC_HEADERS,
                 content=envelope(page_id, "dbSelect", {"dbtable": "customers", **parameters}, content_type="data"))
             assert response.status_code == 200
-            return response.json()
+            return server_message(response.text)
 
         result = await select(_querystring="b", hiddenColumns="city")
         assert "error" not in result, result
@@ -164,7 +164,7 @@ class Page(DatabaseSelectors, BasePage):
         async with httpx.AsyncClient(transport=transport, base_url="http://test" + prefix) as stranger:
             response = await stranger.post("/gramlot/rpc", headers=RPC_HEADERS,
                 content=envelope(page_id, "dbSelect", {"dbtable": "customers", "_id": 0}, content_type="data"))
-            assert "error" in response.json()
+            assert "error" in server_message(response.text)
 
 
 def test_legacy_condition_lookup_and_both_weak_forms(provider):

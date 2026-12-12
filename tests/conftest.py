@@ -4,7 +4,6 @@ import re
 from pathlib import Path
 
 import pytest
-from genro_tytx import from_tytx
 
 from gramlot_py_server.cli import main
 
@@ -54,7 +53,7 @@ def source_tags():
                 if hasattr(node.value, "nodes"):
                     walk(node.value)
 
-        walk(from_tytx(source))
+        walk(source)
         return found
 
     return read

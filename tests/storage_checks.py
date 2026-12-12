@@ -1,5 +1,6 @@
 """The storage test of every adapter: a page reads and writes a file with ``self.storage``."""
-import json
+
+from rpc_checks import rpc_value
 
 STORAGE_PAGE = """from gramlot import Page as BasePage, endpoint
 class Page(BasePage):
@@ -38,6 +39,6 @@ STORAGE_CALLS = (("is_application", {}), ("note", {}), ("save", {"text": "second
 
 def check_storage(answers, lessons, application):
     """Check ``answers``: the text of the answer to each call of ``STORAGE_CALLS``, in order."""
-    values = [json.loads(answer)["value"] for answer in answers]
+    values = [rpc_value(answer) for answer in answers]
     assert values == [application, "first note", True, "second note"]
     assert (lessons / "notes" / "first.md").read_text() == "second note"

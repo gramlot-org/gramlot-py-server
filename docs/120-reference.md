@@ -80,7 +80,7 @@ immutable`. Error bodies are plain text.
 | `GET`, `HEAD /<file>.css`, `/<file>.js` | 200 `text/css` or `text/javascript` when the real path is below the pages folder; 404 `Not found` otherwise |
 | `GET`, `HEAD /app.webmanifest` | 200 `application/manifest+json` for an installable root page; 404 `Not found` otherwise |
 | other methods on the runtime, themes, assets, companions and `/app.webmanifest` | 405, `Allow: GET, HEAD` |
-| `POST /gramlot/rpc` | body: the request envelope `{"id", "pageId", "contentType", "name", "params"}` as TYTX JSON text, passed to `GramlotServer.call`; 200 `application/json`, the response envelope `{"id", "contentType", "value"}` or `{"id", "contentType", "error": {"code", "name", "message"}}`; 400 `Invalid envelope` when `call` raises `InvalidRequest` |
+| `POST /gramlot/rpc` | body: the request envelope `{"id", "pageId", "contentType", "name", "params"}` as TYTX JSON text, passed to `GramlotServer.call`; 200 `application/jsonl` with `X-TYTX-Transport: jsonl`, the RPC answer as one JSONL document (GC-230 §020): line 1 is the envelope `{"__envelope": {"id", "contentType", "value" or "error", "__blocks"}}`, then `__blocks` Bag blocks (`.tytxl`); 400 `Invalid envelope` when `call` raises `InvalidRequest` |
 | `POST /gramlot/close` | body `{"pageId": "…"}`; 200 `{"ok": true}`; 400 `Invalid JSON request` otherwise |
 | other methods on `/gramlot/*` | 405, `Allow: POST` |
 

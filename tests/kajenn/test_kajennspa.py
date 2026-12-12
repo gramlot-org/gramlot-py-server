@@ -7,7 +7,8 @@ from contextlib import asynccontextmanager
 import httpx
 import pytest
 from cryptography.fernet import Fernet
-from genro_tytx import from_tytx, to_tytx
+from genro_tytx import to_tytx
+from rpc_checks import server_message
 import kajenn
 from gramlot.server import GramlotServer
 from kajenn import AsgiServer
@@ -108,7 +109,7 @@ async def details(client, pid, branch="pages"):
         headers={"content-type": "application/json"},
     )
     assert response.status_code == 200, response.text
-    return from_tytx(response.text)
+    return server_message(response.text)
 
 
 @pytest.mark.asyncio
@@ -140,7 +141,7 @@ async def test_pages_and_shared_store(tmp_path, options):
             async with channel(server, cookie, first, prefix=prefix) as (opened, send, recv):
                 assert opened["type"] == "websocket.accept", opened
                 await send({"op": "subscribe", "binderId": "a", "path": "editor"})
-                assert from_tytx((await recv())["text"])["op"] == "snapshot"
+                assert server_message((await recv())["text"])["op"] == "snapshot"
                 async with channel(server, cookie, second, prefix=prefix) as (
                     other,
                     send_b,
@@ -159,7 +160,7 @@ async def test_pages_and_shared_store(tmp_path, options):
                             "attr": {},
                         }
                     )
-                    assert from_tytx((await recv_b())["text"])["value"] == "saved"
+                    assert server_message((await recv_b())["text"])["value"] == "saved"
                 assert (await details(client, second))["value"]["text"] == "saved"
             if "spawner" not in options:
                 registry = server.applications["demo"].registry
@@ -253,7 +254,7 @@ async def scoped_rpc(client, page_id, name, branch="pages", **params):
         headers={"content-type": "application/json"},
     )
     assert response.status_code == 200, response.text
-    return from_tytx(response.text)
+    return server_message(response.text)
 
 
 @pytest.mark.asyncio
@@ -334,11 +335,11 @@ async def test_websocket_change_waits_for_rpc_store_access(tmp_path):
             await scoped_rpc(client, pid, "visit", write="start")
             async with channel(server, cookie, pid, prefix="/demo/pages") as (_, send, recv):
                 await send(dict(op="subscribe", binderId="a", path="record"))
-                assert from_tytx((await recv())["text"])["op"] == "snapshot"
+                assert server_message((await recv())["text"])["op"] == "snapshot"
                 task = asyncio.create_task(scoped_rpc(client, pid, "hold"))
                 try:
                     assert await asyncio.to_thread(app.entered.wait, 2)
-                    assert from_tytx((await recv())["text"])["value"] == "inside"
+                    assert server_message((await recv())["text"])["value"] == "inside"
                     await send(dict(op="change", binderId="a", path="value",
                                     evt="upd_value", value="socket", attr={}))
                     await send(dict(op="subscribe", binderId="b", path="record"))
@@ -347,5 +348,5 @@ async def test_websocket_change_waits_for_rpc_store_access(tmp_path):
                 finally:
                     app.release.set()
                     await task
-                assert from_tytx((await snapshot)["text"])["op"] == "snapshot"
+                assert server_message((await snapshot)["text"])["op"] == "snapshot"
                 assert (await scoped_rpc(client, pid, "visit"))["value"] == "socket"

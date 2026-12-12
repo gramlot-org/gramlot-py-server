@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 import uvicorn
-from genro_tytx import from_tytx
+from rpc_checks import server_message
 from test_kajennspa import pytestmark as spa_required, running
 
 chromium = os.environ.get("GRAMLOT_CHROMIUM")
@@ -69,7 +69,7 @@ async def details(page):
         if (!r.ok) throw Error("HTTP " + r.status);
         return await r.text();
     }""")
-    return from_tytx(result)["value"]
+    return server_message(result)["value"]
 
 
 @pytest.mark.parametrize(

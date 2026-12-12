@@ -6,7 +6,7 @@ from functools import partial
 import httpx
 import pytest
 import pytest_asyncio
-from genro_tytx import from_tytx
+from rpc_checks import server_message
 from kajenn import AsgiServer
 from kajenn_support import auth_site, running_kajenn
 from kajenn.config.templates import DefaultConfiguration
@@ -72,7 +72,7 @@ class Page(BasePage):
             assert opened["type"] == "websocket.accept"
             assert len(app.websockets.snapshot()) == 1
             await send(rpc("restricted", "restricted"))
-            result = from_tytx((await receive())["text"])
+            result = server_message((await receive())["text"])
             assert (result["value"] if "value" in result else result["error"]["code"]) == outcome
         assert app.websockets.snapshot() == []
 

@@ -3,7 +3,6 @@ import re
 from importlib.resources import files
 
 from flask import Flask
-from genro_tytx import from_tytx
 
 from gallery_checks import page_id
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
@@ -45,10 +44,11 @@ def test_protocol_owner_limits_asset_and_close(tmp_path):
 
     main = rpc(client)
     assert main.status_code == 200
-    assert main.mimetype == "application/json"
-    assert from_tytx(rpc_source(main.text)).nodes[0].value == "Hello"
+    assert main.mimetype == "application/jsonl"
+    assert main.headers["X-TYTX-Transport"] == "jsonl"
+    assert rpc_source(main.text).nodes[0].value == "Hello"
     remote = rpc(client, "details", {"name": "Grace"})
-    assert from_tytx(rpc_source(remote.text)).nodes[0].value == "Grace"
+    assert rpc_source(remote.text).nodes[0].value == "Grace"
     assert rpc_outcome(rpc(client, "missing").text) == "not_found"
     for method in ("fail_lookup", "fail_runtime"):
         response = rpc(client, method)

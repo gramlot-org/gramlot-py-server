@@ -98,7 +98,7 @@ class Page(BasePage):
 
 async def socket_outcome(send, receive, call_id):
     await send(rpc(call_id, "restricted"))
-    result = from_tytx((await receive())["text"])
+    result = server_message((await receive())["text"])
     return result["value"] if "value" in result else result["error"]["code"]
 
 

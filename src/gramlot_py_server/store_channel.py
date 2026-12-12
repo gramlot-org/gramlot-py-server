@@ -31,8 +31,12 @@ class _StoreChannel:
         async with store.lock:
             return await self.invoke(store.lock.delegate(function), *args)
 
-    async def serve(self, socket, scope, *, owner, path, disconnect_error, identity=None):
-        """One primary socket multiplexes owned page stores and asynchronous RPC."""
+    async def serve(self, socket, scope, *, owner, path, disconnect_error, identity=None, resolve_identity=None):
+        """One primary socket multiplexes owned page stores and asynchronous RPC.
+
+        ``identity`` is the identity of every RPC call. A host that gives ``resolve_identity``, an async
+        callable with no argument, has it called for each RPC call instead: the call runs with its answer.
+        """
         async with self.request_context():
             headers = {key.lower(): value for key, value in scope.get("headers", [])}
             try:
@@ -194,7 +198,8 @@ class _StoreChannel:
                                 raise ValueError("Duplicate RPC ID")
                             if len(calls) >= 256:
                                 raise ValueError("Too many concurrent RPC calls")
-                            calls[key] = asyncio.create_task(self._call(text, owner=owner, identity=identity))
+                            calls[key] = asyncio.create_task(self._call(
+                                text, owner=owner, identity=identity, resolve_identity=resolve_identity))
                         incoming = asyncio.create_task(socket.receive_text())
                         continue
                     binders = pages[target][1]
@@ -235,6 +240,8 @@ class _StoreChannel:
                 for target in list(pages):
                     await detach(target, disconnect=True)
 
-    async def _call(self, text, *, owner, identity):
+    async def _call(self, text, *, owner, identity, resolve_identity=None):
         async with self.request_context():
+            if resolve_identity is not None:
+                identity = await resolve_identity()
             return await self.gramlot_server.call(text, owner=owner, identity=identity)

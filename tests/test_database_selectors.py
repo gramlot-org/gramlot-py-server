@@ -1,6 +1,3 @@
-import importlib.util
-import json
-
 import pytest
 from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine
 
@@ -67,7 +64,7 @@ def test_shared_endpoint_and_dedicated_method(provider):
         @endpoint
         def eligible(self, **parameters):
             return self.database.select(dbtable="people", where=(table.c.id > 0,), **parameters)
-    assert set(endpoint_methods(Example)) == {"dbSelect", "eligible"}
+    assert set(endpoint_methods(Example)) - set(endpoint_methods(Page)) == {"dbSelect", "eligible"}
     page = Example()
     assert page.dbSelect(dbtable="people", _id=0)["rows"][0]["id"] == 0
     assert page.eligible(_id=0)["rows"] == []

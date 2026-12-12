@@ -137,7 +137,7 @@ async def test_kajenn_rpc_uses_request_database(tmp_path):
     from kajenn_support import running_kajenn
     import re
     import httpx
-    from genro_tytx import from_tytx
+    import json
     from kajenn import AsgiServer
     from kajenn.config import AsgiConfigBuilder
     from kajenn_db.asqueel import AsqueelDbHandler
@@ -170,14 +170,19 @@ class Page(AsqueelRelations, BasePage):
             response = await client.post('/gramlot/rpc', content=to_tytx(payload),
                                          headers={'content-type': 'application/json'})
             assert response.status_code == 200
-            return from_tytx(response.text)
+            # A client cannot deserialize resolvers signed with the page's key.
+            # Inspect the wire rows and the opaque tokens as the browser does.
+            result = json.loads(response.text.removesuffix('::JS'))
+            assert result.get('error') is None, result
+            value = result['value'].removesuffix('::X').removesuffix('::JS')
+            return {'.'.join([*parent, label]): data
+                    for parent, label, _, data, _ in json.loads(value)['rows']}
+
+        signed = r'::RSLV:[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+'
         root = await call('')
-        assert root.get('error') is None, root
-        assert root['value'].get_node('@invoices').resolver is not None
+        assert re.fullmatch(signed, root['@invoices'])
         child = await call('@invoices')
-        assert child.get('error') is None, child
-        assert child['value'].get_node('customer_id') is not None
-        assert child['value'].get_node('links.@customer_id').resolver is not None
+        assert 'customer_id' in child
+        assert re.fullmatch(signed, child['links.@customer_id'])
         nested = await call('@invoices.links.@customer_id')
-        assert nested.get('error') is None, nested
-        assert nested['value'].get_node('contact.email') is not None
+        assert 'contact.email' in nested

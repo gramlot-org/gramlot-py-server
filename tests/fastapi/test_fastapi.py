@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from genro_tytx import from_tytx
 
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
-                        check_owner_cookie, check_refusal, rules_pages)
+                        check_owner_cookie, check_refusal, rules_pages, standard_css)
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
 from fastapi import FastAPI
 from gramlot_py_server.fastapi import Application, Pages, create_site
@@ -128,7 +128,7 @@ def test_mount_path_companions_and_content_security_policy(tmp_path):
     assert json.loads(runtime) == "/nested/assets/gramlot.js"
     resources = json.loads(argument)["resources"]
     assert resources["css"] == [
-        "/nested/themes/gramlot-base/theme.css", "/nested/themes/theme.css", "local.css", "/nested/index.css"
+        *standard_css("/nested"), "/nested/themes/theme.css", "local.css", "/nested/index.css"
     ]
     assert resources["js"] == [{"url": "/nested/index.js", "group": None}]
     for url, media_type in (("/nested/themes/theme.css", "text/css"),

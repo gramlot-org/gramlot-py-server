@@ -114,7 +114,9 @@ class _SpaFileServer(_KajennFileServer):
 
     def create_page_store(self, store_class, *, page_id, owner):
         store = super().create_page_store(store_class, page_id=page_id, owner=owner)
-        store.application = self.application
+        # Gramlot 0.6 supplies a read-only property bound to the server.
+        if not hasattr(GramlotPageStore, "application"):
+            store.application = self.application
         store.page_id = page_id
         store.connection_id = owner
         self.application.registry.page_state(page_id, connection_id=owner).page_store["store"] = (
@@ -162,6 +164,7 @@ class PagesDispatcher(_KajennOperations, base.Adapter, RoutingClass):
     """Serve one pages folder below a named branch of the application."""
 
     server_class = _SpaFileServer
+    login_settings = None  # The SPA dispatcher does not serve the login module.
 
     def __init__(self, application, name, pages, *, websocket=True, **options):
         self.application = application

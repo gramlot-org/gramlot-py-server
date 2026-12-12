@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import re
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -15,6 +16,7 @@ from genro_toolbox import tags_match
 from .collection_resources import _CollectionFileServer
 from kajenn import RoutedApplication
 from kajenn.exceptions import HTTPException, WebSocketDisconnect
+from kajenn.middleware.session import SessionMiddleware
 from kajenn.websocket import WebSocket
 
 from gramlot_py_server import base
@@ -22,6 +24,9 @@ from gramlot_py_server.asgi_upload import _AsgiUploadAdapter
 from gramlot_py_server.store_channel import _StoreChannel
 from gramlot_py_server.terminal_channel import _TerminalChannel
 from gramlot_py_server.scaffold import add_new
+
+#: The URL, below the mount, of the ServerAdapter module that opens the site's login dialog.
+LOGIN_MODULE = "/gramlot/kajenn-login.js"
 
 
 class _KajennFileServer(_CollectionFileServer):
@@ -54,6 +59,11 @@ class _KajennFileServer(_CollectionFileServer):
     def capabilities(self) -> list[str]:
         """Announce auth alongside the capabilities installed by this host."""
         return ["auth", *super().capabilities]
+
+    @property
+    def server_adapter(self):
+        """``LOGIN_MODULE`` when the site serves a login dialog (``Application.login_settings``), else None."""
+        return LOGIN_MODULE if self._database_access.login_settings is not None else None
 
     def evaluate_auth(self, rule, *, owner, identity):
         """``None`` when the tags of the avatar ``identity`` satisfy ``rule``, else
@@ -219,6 +229,24 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
         await self.authenticate_scope(scope)
         return scope["auth"]
 
+    @property
+    def login_settings(self) -> dict | None:
+        """``{dialogUrl, logoutUrl}`` when the site's ``_auth`` application serves a login dialog, else None.
+
+        The ``_auth`` application names its dialog in ``login_dialog_url``. An ``_auth`` application
+        without that attribute (Kajenn before 0.10.2), or with the value None, serves no dialog.
+        """
+        auth = self.server.applications.get("_auth") if self.server is not None else None
+        url = getattr(auth, "login_dialog_url", None)
+        if url is None:
+            return None
+        return {"dialogUrl": url, "logoutUrl": f"/{auth.mount}/logout"}
+
+    def login_module(self) -> str:
+        """The text of ``kajenn_login.js`` with the login settings of the site."""
+        text = (Path(__file__).parent / "kajenn_login.js").read_text()
+        return text.replace("__KAJENN_LOGIN_SETTINGS__", json.dumps(self.login_settings))
+
     @route(media_type="text/html")
     async def index(self, *segments, _request, body_raw=None, **_query):
         """Every URL below the mount.
@@ -227,7 +255,9 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
         omit an explicit "index" selector, so they cannot identify the file path.
         """
         query = _request.scope.get("query_string", b"").decode("latin-1")
-        if self.mount and _request.scope.get("raw_path") == f"/{self.mount}".encode():
+        if _request.path == LOGIN_MODULE and self.login_settings is not None:
+            reply = self.page_module(_request.method)
+        elif self.mount and _request.scope.get("raw_path") == f"/{self.mount}".encode():
             reply = self.redirect(query)
         else:
             async with self._operation():
@@ -246,6 +276,12 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
             _request.response.set_header(name, value)
         _request.response.status_code = reply.status
         return self.result_wrapper(reply.body, media_type=reply.content_type)
+
+    def page_module(self, method: str):
+        """The reply of ``LOGIN_MODULE``: GET only, never stored."""
+        if method != "GET":
+            return self.refuse("GET")
+        return self.reply(200, self.login_module(), "text/javascript; charset=utf-8", cache_control="no-cache")
 
     @staticmethod
     def raw_header(request, name: bytes) -> str:
@@ -266,7 +302,7 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
             await socket.refuse(1008, "connection cookie required")
             return
         try:
-            identity = await self.server.authenticate(scope)
+            identity = await self.socket_identity(scope)
         except HTTPException:
             await socket.refuse(1008, "unauthorized")
             return
@@ -282,10 +318,32 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
             await self._store_channel.serve(
                 socket, scope, owner=socket.cookies.get(self.OWNER_COOKIE),
                 path="/gramlot/store", disconnect_error=WebSocketDisconnect,
-                identity=identity,
+                identity=identity, resolve_identity=lambda: self.call_identity(scope),
             )
         finally:
             self.server.websockets.unregister(socket)
+
+    async def socket_identity(self, scope):
+        """The identity of a socket scope now: its credential, else the session of its cookie token.
+
+        The session middleware never sees a socket scope: the session is read from that middleware for
+        the cookie token the handshake sent. A login renews the token and a logout deletes the session,
+        so after either the token of the handshake leads to no session.
+        """
+        layer = self.server.get_middleware(SessionMiddleware)
+        scope["session"] = layer.get_session(scope) if layer is not None else None
+        return await self.server.authenticate(scope)
+
+    async def call_identity(self, scope):
+        """The identity of one call on the socket ``scope``: ``socket_identity``, None when refused.
+
+        Each RPC call on the store channel reads it again, so a logout, a revoked credential or a
+        changed permission applies to an open socket from its next call.
+        """
+        try:
+            return await self.socket_identity(scope)
+        except HTTPException:
+            return None
 
     async def read_body(self, body_raw: bytes | None) -> bytes:
         """The raw request body, which the site recipe must declare with ``request(body="raw")``."""

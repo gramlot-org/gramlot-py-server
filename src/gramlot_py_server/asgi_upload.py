@@ -5,7 +5,7 @@ import asyncio
 import logging
 
 from genro_tytx import to_tytx
-from gramlot.server.upload import _UploadRegistry
+from gramlot.server.upload import UPLOAD_BLOCK_SIZE, _UploadRegistry
 
 from gramlot_py_server import base
 
@@ -19,6 +19,7 @@ class _AsgiUploadAdapter(base.Adapter):
 
     def _init_uploads(self):
         self.gramlot_server._uploads = _UploadRegistry()
+        self.gramlot_server.keep_pages_on_disconnect = True
         self._upload_sweeper = None
 
     def _start_uploads(self):
@@ -40,36 +41,55 @@ class _AsgiUploadAdapter(base.Adapter):
             page_id = headers[b"x-gramlot-page-id"].decode("ascii")
             transfer_id = headers[b"x-gramlot-transfer-id"].decode("ascii")
             token = headers[b"x-gramlot-upload-token"].decode("ascii")
-            transfer = server._upload_admit(
-                page_id=page_id, owner=owner, identity=await self._identity(scope),
-                transfer_id=transfer_id, token=token,
-            )
+            admission = dict(page_id=page_id, owner=owner, identity=await self._identity(scope),
+                             transfer_id=transfer_id, token=token)
+            server._upload_admit(**admission)
         except (KeyError, UnicodeError, PermissionError, LookupError, ValueError):
             return self.reply(403, "Upload admission refused")
+        raw_offset = headers.get(b"x-gramlot-upload-offset", b"")
+        if not raw_offset.isdigit() or len(raw_offset) > 20:
+            return self.reply(400, "Invalid upload offset")
+        block = bytearray()
+        while True:
+            event = await receive()
+            if event["type"] == "http.disconnect":
+                return self.reply(400, "Interrupted upload block")
+            chunk = event.get("body", b"")
+            if len(block) + len(chunk) > UPLOAD_BLOCK_SIZE:
+                return self.reply(413, "Upload block too large")
+            block.extend(chunk)
+            if not event.get("more_body", False):
+                break
         try:
-            while True:
-                event = await receive()
-                if event["type"] == "http.disconnect":
-                    raise ConnectionError("Upload disconnected")
-                chunk = event.get("body", b"")
-                for offset in range(0, len(chunk), 65536):
-                    await transfer.write(chunk[offset:offset + 65536])
-                    server._uploads.touch(transfer_id, page_id, owner)
-                if not event.get("more_body", False):
-                    break
-            result = await transfer.finish()
+            transfer = server._upload_admit(**admission)
+        except (PermissionError, LookupError, ValueError):
+            return self.reply(403, "Upload admission refused")
+        try:
+            result = await transfer.block(int(raw_offset), bytes(block))
             return self.reply(200, to_tytx(result), "application/json")
-        except asyncio.CancelledError:
-            try:
-                await asyncio.shield(transfer.abort())
-            finally:
-                raise
-        except Exception:
-            try:
-                await transfer.abort()
-            except Exception:
-                pass
-            return self.reply(400, "Upload did not complete; query its status")
+        except (ValueError, RuntimeError):
+            return self.reply(400, "Invalid upload block; query its status")
+
+    async def _attachment(self, relative, method, owner, send):
+        if method != "GET":
+            return await self._send(send, self.refuse("GET"))
+        from gramlot import ChatPageStore
+        from gramlot.server import PageExpired
+        try:
+            page_id, ref = relative.removeprefix("/gramlot/attachment/").split("/")
+            store = self.gramlot_server.page_store(page_id, owner=owner)
+            if not isinstance(store, ChatPageStore):
+                return await self._send(send, self.reply(404, "Unknown attachment"))
+            stream, media = store.attachments.open_image(ref)
+        except (ValueError, KeyError, PageExpired, FileNotFoundError):
+            return await self._send(send, self.reply(404, "Unknown attachment"))
+        with stream:
+            await send({"type":"http.response.start", "status":200, "headers":[
+                (b"content-type", media.encode("ascii")), (b"cache-control", b"private, no-store"),
+                (b"x-content-type-options", b"nosniff"), (b"content-security-policy", b"default-src 'none'; sandbox")]})
+            while chunk := await asyncio.to_thread(stream.read, UPLOAD_BLOCK_SIZE):
+                await send({"type":"http.response.body", "body":chunk, "more_body":True})
+            await send({"type":"http.response.body", "body":b""})
 
     async def _sweep_uploads(self):
         while True:

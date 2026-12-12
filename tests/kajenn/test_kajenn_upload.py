@@ -49,7 +49,7 @@ async def prepare(client, page_id, size, **options):
                               headers={"content-type": "application/json"}, **options)
     grant = from_tytx(reply.text)["value"]
     return {"content-type": "application/octet-stream", "x-gramlot-page-id": page_id,
-            "x-gramlot-transfer-id": grant["transferId"], "x-gramlot-upload-token": grant["authorization"]}
+            "x-gramlot-transfer-id": grant["transferId"], "x-gramlot-upload-token": grant["authorization"], "x-gramlot-upload-offset":"0"}
 
 
 async def test_admit_before_read_and_stream_large_file(tmp_path):
@@ -81,14 +81,19 @@ async def test_admit_before_read_and_stream_large_file(tmp_path):
         reply = await client.post("/gramlot/upload", headers={"content-type": "text/plain"}, content=unread())
         assert reply.status_code == 415
 
-        async def body():
-            for offset in range(0, len(payload), 100_000):
-                yield payload[offset:offset + 100_000]
-
-        reply = await client.post("/gramlot/upload", headers=headers, auth=ada, content=body())
-        assert reply.status_code == 200
+        step = 256 * 1024
+        for offset in range(0, len(payload), step):
+            headers["x-gramlot-upload-offset"] = str(offset)
+            async def body():
+                end = min(offset + step, len(payload))
+                for n in range(offset, end, 100_000):
+                    yield payload[n:min(n + 100_000, end)]
+            reply = await client.post("/gramlot/upload", headers=headers, auth=ada, content=body())
+            assert reply.status_code == 200
+            if offset + step < len(payload):
+                assert from_tytx(reply.text) == {"state":"pending","offset":offset + step}
         assert from_tytx(reply.text) == {"state": "completed", "result": {
-            "size": len(payload), "largest": 65536, "digest": hashlib.sha256(payload).hexdigest()}}
+            "size": len(payload), "largest": step, "digest": hashlib.sha256(payload).hexdigest()}}
         assert (await client.post("/gramlot/upload", headers=headers, auth=ada, content=unread())).status_code == 403
 
 
@@ -142,8 +147,13 @@ async def test_abort_partial_transfer(tmp_path, stop):
                 assert await transfer.status() == {"state": "unsaved"}
                 resume.set()
             await task
-            assert send.await_args_list[0].args[0]["status"] == 400
-        assert await transfer.status() == {"state": "unsaved"}
+            assert send.await_args_list[0].args[0]["status"] == (403 if stop in {"cancel_rpc","close_page"} else 400)
+        if stop in {"cancel_rpc", "close_page"}:
+            assert await transfer.status() == {"state":"unsaved"}
+        else:
+            assert await transfer.checkpoint() == {"state":"pending", "offset":0}
+            reply = await client.post("/gramlot/upload", headers=headers, content=b"ab")
+            assert from_tytx(reply.text)["state"] == "completed"
 
 
 @pytest.mark.parametrize("end", ["close", "expiry", "shutdown"])

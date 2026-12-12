@@ -357,7 +357,7 @@ class PageStore(BaseStore):
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
-    async def test_disconnect_cancels_inflight_dispatch_and_releases_pages(self, monkeypatch):
+    async def test_disconnect_cancels_inflight_dispatch_and_releases_channel(self, monkeypatch):
         app = self.create_application(PAGES, websocket=True)
         started, cancelled = asyncio.Event(), asyncio.Event()
         async def waiting():
@@ -376,6 +376,8 @@ class PageStore(BaseStore):
                 await asyncio.wait_for(started.wait(), 2)
             assert cancelled.is_set()
             assert not app._store_channel._store_channels
+            assert primary in app.gramlot_server._pages
+            await client.post('/gramlot/close', json={'pageId': primary})
             assert primary not in app.gramlot_server._pages
         app.gramlot_server.close_all()
 
@@ -426,6 +428,10 @@ class PageStore(BaseStore):
                 assert from_tytx(rpc.text)["value"] == "HTTP"
                 await send(dict(op="unsubscribe", binderId="b"))
                 await send(dict(op="change", binderId="a", path="status", evt="del", value=None, attr={}))
+            async with channel(app, cookie, page_id, prefix="/py") as (_, send, receive):
+                await send(dict(op="subscribe", binderId="resumed", path="order"))
+                assert from_tytx((await receive())["text"])["value"].get_item("quantity") == "3"
+            await client.post("/py/gramlot/close", json={"pageId":page_id})
             assert page_id not in app.gramlot_server._pages
             assert page_id not in app.gramlot_server._page_stores
         app.gramlot_server.close_all()
@@ -456,6 +462,8 @@ class PageStore(BaseStore):
                 assert child not in app.gramlot_server._pages
                 assert child not in app._store_channel._store_channels
             assert not app._store_channel._store_channels
+            assert set(app.gramlot_server._page_stores) == {primary}
+            await client.post("/gramlot/close", json={"pageId":primary})
             assert not app.gramlot_server._page_stores
         app.gramlot_server.close_all()
 
@@ -510,7 +518,7 @@ class PageStore(BaseStore):
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
-    async def test_primary_disconnect_closes_every_attached_store(self):
+    async def test_primary_disconnect_releases_channels_and_explicit_close_releases_stores(self):
         app = self.create_application(PAGES, websocket=True)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             primary, cookie = await open_page(client)
@@ -522,6 +530,9 @@ class PageStore(BaseStore):
                     await receive()
                 assert set(app._store_channel._store_channels) == {primary, child}
             assert not app._store_channel._store_channels
+            assert set(app.gramlot_server._pages) == {primary, child}
+            for target in (primary, child):
+                await client.post("/gramlot/close", json={"pageId":target})
             assert not app.gramlot_server._pages
             assert not app.gramlot_server._page_stores
         app.gramlot_server.close_all()

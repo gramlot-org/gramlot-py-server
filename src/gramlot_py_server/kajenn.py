@@ -153,7 +153,7 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
         self.gramlot_server._database_access = self
         self._init_operations()
         self._init_uploads()
-        self._store_channel = _StoreChannel(self.gramlot_server, self.gramlot_server._invoke, self._store_request)
+        self._store_channel = _StoreChannel(self.gramlot_server, self.gramlot_server._invoke, self._store_request, keep_pages_on_disconnect=True)
         self._terminal_channel = _TerminalChannel(self.gramlot_server, self._operation)
         self.gramlot_server.websocket_url = "/gramlot/store" if websocket else None
         if self.mount != "" and not re.fullmatch(r"[a-z][a-z0-9_-]*", self.mount or ""):
@@ -167,6 +167,9 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
     async def __call__(self, scope, receive, send):
         # Kajenn removes the mount before dispatch. Its routed request would
         # buffer the body, so receive the binary channel directly from ASGI.
+        if scope["type"] == "http" and scope["path"].startswith("/gramlot/attachment/"):
+            owner = self.owner_of(dict(scope["headers"]).get(b"cookie", b"").decode("latin-1"))
+            return await self._attachment(scope["path"], scope["method"], owner, send)
         if scope["type"] != "http" or scope["path"] != "/gramlot/upload":
             return await super().__call__(scope, receive, send)
         if scope["method"] == "POST":

@@ -193,9 +193,7 @@ async def test_pages_and_shared_store(tmp_path, options):
             cookie = "; ".join(f"{key}={value}" for key, value in client.cookies.items())
             async with channel(server, cookie, second, prefix=prefix) as (fresh, send, recv):
                 assert fresh["type"] == "websocket.accept", fresh
-                logout = await client.post(
-                    "/_auth/logout", params={"session_id": client.cookies["session_id"]}
-                )
+                logout = await client.post("/_auth/logout")
                 assert logout.status_code == 200, logout.text
                 await send({"op": "subscribe", "binderId": "x", "path": "editor"})
                 assert (await recv())["code"] == 1008

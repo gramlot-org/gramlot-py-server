@@ -7,7 +7,7 @@ import pytest
 from genro_tytx import from_tytx
 
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
-                        check_owner_cookie, check_refusal, rules_pages)
+                        check_owner_cookie, check_refusal, rules_pages, standard_css)
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
 from rpc_checks import RPC_HEADERS, envelope, rpc_outcome, rpc_source
 from site_checks import (SITE_URLS, check_site_applications, check_site_calls, check_site_pages,
@@ -113,7 +113,7 @@ async def test_mount_path_prefixes_root_relative_urls_once(tmp_path):
     assert config["rpcUrl"] == "/py/gramlot/rpc"
     assert config["closeUrl"] == "/py/gramlot/close"
     assert argument["resources"]["css"] == [
-        "/py/themes/gramlot-base/theme.css", "/py/theme.css", "local.css", "https://cdn.example/remote.css"
+        *standard_css("/py"), "/py/theme.css", "local.css", "https://cdn.example/remote.css"
     ]
     assert "<link" not in document
     assert "/py/py/" not in document
@@ -201,7 +201,7 @@ async def test_companions_and_page_css_below_the_pages_folder(tmp_path):
         _, _, argument = bootstrap((await client.get("/py/")).text)
         resources = argument["resources"]
         assert resources["css"] == [
-            "/py/themes/gramlot-base/theme.css", "/py/themes/theme.css", "local.css",
+            *standard_css("/py"), "/py/themes/theme.css", "local.css",
             "https://cdn.example/remote.css", "/py/index.css"
         ]
         assert resources["js"] == [{"url": "/py/index.js", "group": None}]

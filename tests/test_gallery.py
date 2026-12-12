@@ -97,11 +97,12 @@ def test_directory_tool_is_read_only_and_bounded_to_samples(tmp_path):
 
 def test_gallery_content_frame_owns_the_example_layout(tmp_path):
     from gramlot.server import GramlotFileServer
+    from gramlot.collection import grammar_document
     from gramlot_examples.gallery.collections import collections
 
     stage(tmp_path, [], "")
     page = GramlotFileServer(tmp_path).resolve_page("pages/00-html_svg/01-html_basics/01-hello_world")()
-    grammars = [json.loads(item.verify()[item.grammar]) for item in collections()]
+    grammars = [grammar_document(item.verify()[item.grammar]) for item in collections()]
     builder = page.source_builder("main", collections=grammars)
     page.main(builder.root)
     container = builder.source.nodes[0]
@@ -112,7 +113,6 @@ def test_gallery_content_frame_owns_the_example_layout(tmp_path):
 
 @pytest.mark.asyncio
 async def test_staged_page_keeps_its_server_recipe(tmp_path):
-    from gramlot.server import GramlotFileServer
     catalog = tmp_path / "catalog.json"
     pages = tmp_path / "original"
     (pages / "stores").mkdir(parents=True)

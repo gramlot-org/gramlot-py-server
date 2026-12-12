@@ -61,8 +61,8 @@ async def test_registry_is_verified_once_and_reused(tmp_path, monkeypatch):
     adapter = Adapter(tmp_path)
     assert Counter(calls) == Counter(c.name for c in standard_collections())
     first = await adapter.gramlot_server.open_page('/input')
-    # First use prepares and verifies the Python grammar; later openings reuse it.
-    assert Counter(calls) == Counter({c.name: 2 for c in standard_collections()})
+    # Opening a page reuses the collections verified at registration.
+    assert Counter(calls) == Counter(c.name for c in standard_collections())
     calls.clear()
     second = await adapter.gramlot_server.open_page('/input')
     assert first.page_id != second.page_id

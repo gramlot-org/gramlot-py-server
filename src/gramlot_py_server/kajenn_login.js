@@ -3,10 +3,11 @@
  * The Kajenn ServerAdapter of a page whose site serves a login dialog.
  *
  * The transport is the one of the core ServerAdapter. When the answer to `main` is `not_authenticated`, the
- * adapter shows the login dialog of the site in a modal over the page and keeps the page URL. After a sign-in
- * the page loads again, once. Cancel closes the dialog: the session stays anonymous and a "Sign in" control stays
- * on the page. When the answer to `main` is `not_authorized`, the adapter shows "Access denied" with a "Sign out"
- * control. Every other answer, and every answer to other calls, reaches the page unchanged: no call is repeated.
+ * adapter holds that answer: the page build waits. It shows the login dialog of the site in a modal over the
+ * page and keeps the page URL. After a sign-in it sends the same `main` call again and the build continues with
+ * the new answer. Cancel closes the dialog and shows a "Sign in" control; the build keeps waiting. When the
+ * answer to `main` is `not_authorized`, the adapter shows "Access denied" with a "Sign out" control. Every other
+ * answer, and every answer to other calls, reaches the page unchanged: only `main` is sent again.
  *
  * The dialog page posts `{type: "kajenn-login", status: "signed-in" | "cancelled"}` to this window. The adapter
  * accepts only a message of its own origin from the frame it opened.
@@ -50,10 +51,14 @@ function openDialog(document) {
     const dialog = document.createElement('dialog');
     dialog.className = 'kajenn-login-dialog';
     dialog.setAttribute('aria-label', 'Sign in');
-    dialog.style.cssText = 'padding:0;border:none;border-radius:12px;width:min(26rem,94vw);height:min(30rem,90vh);';
+    dialog.style.cssText = 'padding:0;border:1px solid rgba(128,128,128,.4);border-radius:12px;'
+        + 'box-shadow:0 16px 48px rgba(0,0,0,.55);width:min(26rem,94vw);height:min(34rem,90vh);';
     const frame = document.createElement('iframe');
     frame.title = 'Sign in';
-    frame.src = new URL(SETTINGS.dialogUrl + '?embedded=1', window.location.origin).href;
+    const target = new URL(SETTINGS.dialogUrl, window.location.origin);
+    target.searchParams.set('embedded', '1');
+    target.searchParams.set('next', window.location.pathname + window.location.search);
+    frame.src = target.href;
     frame.style.cssText = 'border:none;width:100%;height:100%;display:block;';
     dialog.append(frame);
     document.body.append(dialog);
@@ -84,12 +89,8 @@ function openDialog(document) {
 
 async function signIn(document) {
     for (;;) {
-        const status = await openDialog(document);
-        if (status === 'signed-in') {
-            document.defaultView.location.reload();
-            return;
-        }
-        // Cancelled: the session stays anonymous; the page offers the dialog again.
+        if (await openDialog(document) === 'signed-in') return;
+        // Cancelled: the session stays anonymous; the build waits until the user asks for the dialog again.
         await new Promise(resolve => {
             const box = panel(document, 'Sign in to open this page.', 'Sign in', () => { box.remove(); resolve(); });
         });
@@ -108,11 +109,14 @@ export default class KajennLoginAdapter extends ServerAdapter {
         const {document} = options;
         const call = transport.call.bind(transport);
         transport.call = async (text, signal) => {
-            const answer = await call(text, signal);
-            const code = refusal(text, answer);
-            if (code === 'not_authenticated') {
-                signIn(document);
-            } else if (code === 'not_authorized') {
+            let answer = await call(text, signal);
+            let code = refusal(text, answer);
+            while (code === 'not_authenticated') {
+                await signIn(document);
+                answer = await call(text, signal);
+                code = refusal(text, answer);
+            }
+            if (code === 'not_authorized') {
                 panel(document, 'Access denied: your account cannot open this page.', 'Sign out', () => signOut(document));
             }
             return answer;

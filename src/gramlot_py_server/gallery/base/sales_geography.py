@@ -1,4 +1,5 @@
 """Read-only geographic sales and explicit ABS SAL locality matching."""
+from contextlib import closing
 import json
 from collections import defaultdict
 from datetime import date
@@ -36,7 +37,7 @@ class SalesGeography:
         if state!='' and state not in STATES:raise ValueError('Unknown Australian State')
         if year not in ('2022','2023','2024','2025'):raise ValueError('Choose a year from 2022 to 2025')
         selected=int(year)
-        with self.database.session() as session:
+        with closing(self.database.session()) as session:
             if session.execute('SHOW transaction_read_only').fetchone()[0]!='on':
                 raise RuntimeError('Read-only database session required')
             records=session.execute('''

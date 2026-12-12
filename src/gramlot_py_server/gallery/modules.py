@@ -4,7 +4,7 @@ from pathlib import Path
 from gramlot_py_server.gallery import subclass_module, JAVASCRIPT
 
 
-def stage_module(folder, *, pages, assets, prefix, frame_script_url, catalog_file, prerequisites=()):
+def stage_module(folder, *, pages, assets, prefix, frame_script_url, catalog_file, prerequisites=(), host_mount=""):
     """Prepare launch wrappers; the host owns mount, TLS, session and prerequisites.
 
     The caller registers catalogue metadata separately with gallery.stage(modules=...).
@@ -12,6 +12,11 @@ def stage_module(folder, *, pages, assets, prefix, frame_script_url, catalog_fil
     """
     from gramlot_examples.gallery.modules import local_path
     local_path(prefix, absolute=True)
+    if host_mount:
+        local_path(host_mount, absolute=True)
+        if not prefix.startswith(host_mount + '/'):
+            raise ValueError('Module prefix must be below the host mount')
+    css_prefix = prefix[len(host_mount):]
     local_path(frame_script_url, absolute=True)
     folder, pages, assets = Path(folder), Path(pages), Path(assets)
     folder.mkdir(parents=True, exist_ok=True)
@@ -24,7 +29,7 @@ def stage_module(folder, *, pages, assets, prefix, frame_script_url, catalog_fil
     resources = {'/catalog.json': {'file': catalog_file, 'type': 'application/json; charset=utf-8'}}
     index = ["from gramlot import Page as BasePage", "class Page(BasePage):",
              f"    title = {catalog['title']!r}",
-             f"    css = ('/themes/gramlot-base/theme.css', {prefix + '/index.css'!r})",
+             f"    css = ('/themes/gramlot-base/theme.css', {css_prefix + '/index.css'!r})",
              "    def main(self, root):", "        pane = root.main(class_='device-page')",
              f"        pane.h1({catalog['title']!r})",
              "        pane.p('Native examples require the Capacitor application.')",
@@ -43,7 +48,7 @@ def stage_module(folder, *, pages, assets, prefix, frame_script_url, catalog_fil
             continue
         index.append(f"        pane.p().a({entry['title']!r}, href={prefix + '/' + entry['path']!r})")
         (folder / page.name).write_text(subclass_module(page, f'gallery_module_{page.stem}', (
-            f'    css = ("/themes/gramlot-base/theme.css", {prefix + "/index.css"!r})\n'
+            f'    css = tuple(dict.fromkeys({css_prefix + "/index.css"!r} if path == "/index.css" else path for path in ("/themes/gramlot-base/theme.css", *module.Page.css, "/index.css")))\n'
             '    def main(self, root):\n'
             '        super().main(root)\n'
             f'        root.script(src={frame_script_url!r}, data_appearance="mela")\n'

@@ -1,4 +1,5 @@
 """Verify native models and the common selector contract on real read-only copies."""
+from contextlib import closing
 import argparse
 import json
 from .copy_dataset import BACKENDS, specification, database_name, READ_ONLY
@@ -14,7 +15,7 @@ def verify(backend):
     for name, table in spec['tables'].items():
         fields = [c['name'] for c in table['columns']]
         if backend == 'asqueel':
-            with provider.database.session() as session:
+            with closing(provider.database.session()) as session:
                 model = session.table('invc.'+name)
                 assert set(model.model.columns) == set(fields)
                 assert not model.query(columns=','.join('$'+f for f in fields),where='1=0').fetch()
@@ -75,7 +76,7 @@ def verify(backend):
     if backend == 'asqueel':
         for row in expected:
             row['_state_name'] = row.pop('state_name')
-        with provider.database.session() as session:
+        with closing(provider.database.session()) as session:
             assert session.table('invc.customer').column('state_name') is None
     result = provider.select(dbtable='customers', _querystring='',
         hiddenColumns='suburb,state', auxColumns=auxiliary, limit=len(expected)+1)

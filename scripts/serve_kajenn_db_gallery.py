@@ -1,5 +1,6 @@
 """Serve the optional Kajenn/Asqueel gallery against a dedicated SQLite file."""
 import argparse
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -23,7 +24,7 @@ def prepare_database(database):
         database.parent.mkdir(parents=True, exist_ok=True)
         db = AsqueelDb(source)
         try:
-            with db.session() as session:
+            with closing(db.session()) as session:
                 session.migrate()
                 table = session.table('app.customer')
                 for customer in model.CUSTOMERS:

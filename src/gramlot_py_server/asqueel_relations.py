@@ -158,7 +158,7 @@ def relation_tree(parent, *, datapath, table, tree_attributes=None, **attributes
     pane.dataSetter('.favorites', Bag())
     pane.dataController(func='treeFavoritesMount', favoriteKey=favorite_key, _onBuilt=True)
     actions = tree.rowActions(position='end', actionState='treeFavoriteActionState', state='^.favorites')
-    actions.button(rowAction='favorite', icon='♡', title='Add favorite').dataController(
+    actions.button(rowAction='favorite', icon='bookmark', title='Add favorite').dataController(
         func='treeFavoriteToggle', favoriteKey=favorite_key)
-    actions.button(icon='ⓘ', title='Inspect attributes').dataController(func='treeInspect')
+    actions.button(icon='inspector', title='Inspect attributes').dataController(func='treeInspect')
     return pane

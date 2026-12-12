@@ -1,4 +1,5 @@
 """Read-only invoice aggregation for the reusable ChartReportPage example."""
+from contextlib import closing
 from datetime import date
 from decimal import Decimal
 from time import perf_counter
@@ -28,7 +29,7 @@ class SalesCharts:
             raise ValueError('Year must contain four digits')
         selected=int(year)
         if not 1901<=selected<=9998:raise ValueError('Year outside supported date range')
-        with self.database.session() as session:
+        with closing(self.database.session()) as session:
             # Read-only is a connection property, not an application-side SQL convention.
             if session.execute('SHOW transaction_read_only').fetchone()[0]!='on':raise RuntimeError('Read-only database session required')
             records=session.execute(QUERY,dict(start_date=date(selected-1,1,1),end_date=date(selected+1,1,1),year=selected)).fetchall()
@@ -47,7 +48,7 @@ class SalesCharts:
         if grain not in ('day', 'month'):
             raise ValueError('Choose day or month')
         started=perf_counter()
-        with self.database.session() as session:
+        with closing(self.database.session()) as session:
             session.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
             if session.execute('SHOW transaction_read_only').fetchone()[0]!='on':
                 raise RuntimeError('Read-only database session required')

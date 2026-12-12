@@ -1,5 +1,6 @@
 """Explicitly registered database selectors using public Asqueel query/session APIs."""
 
+from contextlib import closing
 from dataclasses import dataclass
 import re
 
@@ -60,7 +61,7 @@ class AsqueelSelect:
         parameters = dict(sqlparams or {})
         if any(name.startswith("selector_") for name in parameters):
             raise ValueError("selector_ parameters are reserved")
-        with self.database.session() as session:
+        with closing(self.database.session()) as session:
             model_table = session.table(table)
             if caption is None:
                 caption = model_table.model.attributes.get('caption_field')
@@ -98,6 +99,20 @@ class AsqueelSelect:
             tuple(projections), ordering, tuple(filters), where, parameters, identity_type,
             projections, headers, default_search, default_order)
         return self
+
+    def for_session(self, session):
+        """Use a session whose lifetime belongs to the caller."""
+        return _SessionSelectors(self.tables, session)
+
+    def select(self, **parameters):
+        with closing(self.database.session()) as session:
+            return self.for_session(session).select(**parameters)
+
+
+@dataclass
+class _SessionSelectors:
+    tables: dict
+    db: object
 
     def select(self, *, dbtable, _querystring=_MISSING, _id=_MISSING,
                columns=None, hiddenColumns=None, auxColumns=None, order_by=None, limit=10,
@@ -152,66 +167,65 @@ class AsqueelSelect:
         elif not isinstance(_querystring, str):
             raise TypeError("_querystring must be text")
 
-        with self.database.session() as session:
-            table = session.table(definition.table)
-            projections = dict(definition.expressions)
-            headers = dict(definition.headers)
-            visible = ()
-            if auxiliary:
-                expressions = tuple(field if field.startswith('@') else '$'+field for field in auxiliary)
-                compiled = table.query(columns=','.join(expressions), limit=1).compiled.columns
-                visible = tuple(col.name for col in compiled)
-                if len(visible) != len(auxiliary) or len(set(visible)) != len(visible):
+        table = self.db.table(definition.table)
+        projections = dict(definition.expressions)
+        headers = dict(definition.headers)
+        visible = ()
+        if auxiliary:
+            expressions = tuple(field if field.startswith('@') else '$'+field for field in auxiliary)
+            compiled = table.query(columns=','.join(expressions), limit=1).compiled.columns
+            visible = tuple(col.name for col in compiled)
+            if len(visible) != len(auxiliary) or len(set(visible)) != len(visible):
+                raise ValueError('Ambiguous selector projection')
+            for field, expression, name in zip(auxiliary, expressions, visible):
+                if name in projections and projections[name] != expression:
                     raise ValueError('Ambiguous selector projection')
-                for field, expression, name in zip(auxiliary, expressions, visible):
-                    if name in projections and projections[name] != expression:
-                        raise ValueError('Ambiguous selector projection')
-                    projections[name] = expression
-                    column = table.column(field)
-                    headers[name] = (column.attributes.get('name_short')
-                                     or column.attributes.get('name_long') or column.name)
-            projected = tuple(dict.fromkeys((definition.identifier, caption,
-                *(_names(columns) if columns is not None else ()),
-                *(_names(hiddenColumns) if hiddenColumns is not None else ()), *visible)))
-            if not set(projected).issubset(projections):
-                raise ValueError("Requested field is not exposed by this selection")
+                projections[name] = expression
+                column = table.column(field)
+                headers[name] = (column.attributes.get('name_short')
+                                 or column.attributes.get('name_long') or column.name)
+        projected = tuple(dict.fromkeys((definition.identifier, caption,
+            *(_names(columns) if columns is not None else ()),
+            *(_names(hiddenColumns) if hiddenColumns is not None else ()), *visible)))
+        if not set(projected).issubset(projections):
+            raise ValueError("Requested field is not exposed by this selection")
 
-            hard = condition if weakCondition is not True else None
-            soft = weakCondition if isinstance(weakCondition, str) else condition if weakCondition is True else None
-            errors = None
-            def fetch(search=None, *, eligibility=()):
-                conditions = [*predicates, *[item for item in eligibility if item], *([search] if search else [])]
-                result = table.query(
-                    columns=",".join(projections[field] for field in projected),
-                    where=" AND ".join(f"({item})" for item in conditions) or None,
-                    order_by=",".join(f"${field[1:]} DESC" if field.startswith("-") else f"${field}"
-                                      for field in ordering),
-                    limit=1 if _id is not _MISSING else limit, sqlparams=parameters,
-                ).fetch()
-                return [{field: row[field] for field in projected} for row in result]
+        hard = condition if weakCondition is not True else None
+        soft = weakCondition if isinstance(weakCondition, str) else condition if weakCondition is True else None
+        errors = None
+        def fetch(search=None, *, eligibility=()):
+            conditions = [*predicates, *[item for item in eligibility if item], *([search] if search else [])]
+            result = table.query(
+                columns=",".join(projections[field] for field in projected),
+                where=" AND ".join(f"({item})" for item in conditions) or None,
+                order_by=",".join(f"${field[1:]} DESC" if field.startswith("-") else f"${field}"
+                                  for field in ordering),
+                limit=1 if _id is not _MISSING else limit, sqlparams=parameters,
+            ).fetch()
+            return [{field: row[field] for field in projected} for row in result]
 
-            if _id is not _MISSING:
-                rows = fetch(eligibility=(hard,))
-                if not rows and hard:
-                    rows = fetch()
-                    if rows:
-                        errors = "Current value does not fit condition."
-            else:
-                parameters["selector_query"] = _querystring
-                needle = "LOWER(:selector_query)" if ignoreCase else ":selector_query"
-                expressions = [f"COALESCE(CAST(${field} AS TEXT),'')" for field in search_fields]
-                if ignoreCase:
-                    expressions = [f"LOWER({expression})" for expression in expressions]
-                prefix = " OR ".join(f"SUBSTR({expr},1,LENGTH({needle})) = {needle}" for expr in expressions)
-                contains = " OR ".join(f"REPLACE({expr},{needle},'') <> {expr}" for expr in expressions)
-                def search(eligibility):
-                    if _querystring == "":
-                        return fetch(eligibility=eligibility)
-                    return (fetch(prefix, eligibility=eligibility)
-                            or fetch(contains, eligibility=eligibility))
-                rows = search((hard, soft))
-                if not rows and soft:
-                    rows = search((hard,))
+        if _id is not _MISSING:
+            rows = fetch(eligibility=(hard,))
+            if not rows and hard:
+                rows = fetch()
+                if rows:
+                    errors = "Current value does not fit condition."
+        else:
+            parameters["selector_query"] = _querystring
+            needle = "LOWER(:selector_query)" if ignoreCase else ":selector_query"
+            expressions = [f"COALESCE(CAST(${field} AS TEXT),'')" for field in search_fields]
+            if ignoreCase:
+                expressions = [f"LOWER({expression})" for expression in expressions]
+            prefix = " OR ".join(f"SUBSTR({expr},1,LENGTH({needle})) = {needle}" for expr in expressions)
+            contains = " OR ".join(f"REPLACE({expr},{needle},'') <> {expr}" for expr in expressions)
+            def search(eligibility):
+                if _querystring == "":
+                    return fetch(eligibility=eligibility)
+                return (fetch(prefix, eligibility=eligibility)
+                        or fetch(contains, eligibility=eligibility))
+            rows = search((hard, soft))
+            if not rows and soft:
+                rows = search((hard,))
         for row in rows:
             _identity(row[definition.identifier], definition.identity_type)
             if not isinstance(row[caption], str):

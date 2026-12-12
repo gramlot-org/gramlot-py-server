@@ -25,14 +25,15 @@ def main():
         assets=stage(folder,catalogs,'')
         index=folder/'index.py'
         index.write_text(index.read_text()+"    title = 'Base gallery'\n")
-        page=folder/'pages/80-database/01-customers.py'
-        page.write_text(page.read_text()+"\nfrom gramlot_py_server.gallery.base.service import database\nPage.database = database\n")
         if args.backend == 'asqueel':
-            for path in ('81-asqueel/01-state_customers', '81-asqueel/02-checkbox_customers', '82-grid-database/01-customers', '82-grid-database/02-invoice_rows'):
-                dependent = folder/f'pages/{path}.py'
-                dependent.write_text(dependent.read_text()+"\nfrom gramlot_py_server.gallery.base.service import database\nPage.database = database\n")
-        if args.backend != 'asqueel':
-            page.write_text(page.read_text()+"\nPage.selector_parameters = {'auxColumns': 'state_name', 'selected_state_name': '.state_name'}\n")
+            service.wire_invoice_selectors(folder)
+        else:
+            page = folder / 'pages/80-database/01-customers.py'
+            with page.open('a', encoding='utf-8') as stream:
+                stream.write("\nfrom gramlot_py_server.gallery.base.service import database\n"
+                             "Page.database = database\n"
+                             "Page.selector_parameters = {'auxColumns': 'state_name', "
+                             "'selected_state_name': '.state_name'}\n")
         if args.backend=='django':
             from django.conf import settings
             from django.core.management import call_command

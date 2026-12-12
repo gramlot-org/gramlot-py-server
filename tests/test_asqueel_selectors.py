@@ -1,5 +1,6 @@
 """Real SQLite queries for the explicitly configured Asqueel selector provider."""
-from contextlib import contextmanager
+from contextlib import closing
+from unittest.mock import Mock
 import re
 import json
 from importlib.resources import files
@@ -46,7 +47,7 @@ def test_hard_condition_and_filter_apply_to_every_stage_and_lookup(provider):
 
 def test_literal_case_sensitive_null_and_database_changes(provider):
     db, shared = provider
-    with shared.session() as session:
+    with closing(shared.session()) as session:
         session.table("demo.customer").insert({"id": 11, "name": "100%_literal\\path", "city": None, "active": 1})
         session.commit()
     assert db.select(dbtable="customers", _querystring="%_literal\\path")["rows"][0]["id"] == 11
@@ -54,7 +55,7 @@ def test_literal_case_sensitive_null_and_database_changes(provider):
     assert db.select(dbtable="customers", _querystring="ada", ignoreCase=False)["rows"] == []
     assert db.select(dbtable="customers", _querystring="ADA", ignoreCase=True)["rows"][0]["id"] == 0
     assert db.select(dbtable="customers", _querystring="", city=None)["rows"][0]["id"] == 11
-    with shared.session() as session:
+    with closing(shared.session()) as session:
         session.table("demo.customer").sql_update({"id": 3, "name": "Elena Verdi"})
         session.commit()
     assert db.select(dbtable="customers", _querystring="bianchi")["rows"] == []
@@ -84,28 +85,39 @@ def test_invalid_or_unexposed_requests_are_refused(provider, parameters):
         db.select(**{"dbtable": "customers", **parameters})
 
 
-def test_session_context_exits_on_success_and_query_failure(provider, monkeypatch):
+def test_provider_closes_owned_sessions_on_success_and_failure(provider, monkeypatch):
     db, shared = provider
-    original = shared.session
-    exited = []
-
-    @contextmanager
-    def session():
-        try:
-            with original() as opened:
-                yield opened
-        finally:
-            exited.append(True)
-
-    monkeypatch.setattr(shared, "session", session)
-    db.select(dbtable="customers", _id=0)
-    assert len(exited) == 1
     broken = AsqueelSelect(shared).register("broken", "demo.customer", identifier="id", caption="name",
                                           where="missing_column = 1")
-    count = len(exited)
-    with pytest.raises(Exception):
+    open_session = shared.session
+    sessions = []
+
+    def track_session():
+        session = open_session()
+        monkeypatch.setattr(session, "close", Mock(wraps=session.close))
+        sessions.append(session)
+        return session
+
+    monkeypatch.setattr(shared, "session", track_session)
+    db.select(dbtable="customers", _id=0)
+    with pytest.raises(Exception, match="missing_column"):
         broken.select(dbtable="broken", _querystring="Ada")
-    assert len(exited) == count + 1
+    assert len(sessions) == 2
+    for session in sessions:
+        session.close.assert_called_once_with()
+
+
+def test_selector_borrows_the_callers_transaction(provider):
+    selectors, shared = provider
+    with closing(shared.session()) as session:
+        session.table("demo.customer").insert(dict(id=11, name="New customer", active=1))
+        borrowed = selectors.for_session(session)
+        with pytest.raises(ValueError, match="Unknown selection table"):
+            borrowed.select(dbtable="unknown", _id=11)
+        assert borrowed.select(dbtable="customers", _id=11)["rows"] == [
+            {"id": 11, "name": "New customer"}]
+        session.rollback()
+        assert borrowed.select(dbtable="customers", _id=11)["rows"] == []
 
 
 @pytest.mark.asyncio

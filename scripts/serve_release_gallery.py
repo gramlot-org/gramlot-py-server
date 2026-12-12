@@ -46,12 +46,7 @@ def prepare_gallery(root, database, modules=None, *, selection_trials=False, cac
         assets.update({'/mobile-application' + path: resource for path, resource in resources.items()})
     with (root / 'index.py').open('a') as stream:
         stream.write("    title = 'Gramlot release preview'\n")
-    dependencies = ['80-database/01-customers', '81-asqueel/01-state_customers', '82-grid-database/01-customers', '82-grid-database/02-invoice_rows']
-    if selection_trials:
-        dependencies.append('83-selection-trials/02-jsonl')
-    for path in dependencies:
-        with (root / f'pages/{path}.py').open('a') as stream:
-            stream.write('\nfrom gramlot_py_server.gallery.base.service import database\nPage.database = database\n')
+    service.wire_invoice_selectors(root)
     if cached_trial:
         from gramlot_py_server.gallery.base.cached_trial import create_database
         import atexit
@@ -81,7 +76,9 @@ def main():
 
         class Site(DefaultConfiguration):
             def applications_section(self, cfg):
-                cfg.databases(handler_class=AsqueelDbHandler).database(code='default', source=demo_source)
+                databases = cfg.databases(handler_class=AsqueelDbHandler)
+                databases.database(code='default', source=demo_source)
+                databases.database(code='invoices', source=service.invoice_model())
                 cfg.applications().application(code='pages', mount='', app_class=SelectionTrialApplication,
                     pages=root, assets=assets, websocket=True).request(body='raw')
 

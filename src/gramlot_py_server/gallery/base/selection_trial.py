@@ -53,8 +53,12 @@ def serve(pages, *, host='127.0.0.1', port=61401, **options):
     from kajenn import AsgiServer
     from kajenn.config.templates import DefaultConfiguration
 
+    from kajenn_db.asqueel import AsqueelDbHandler
+    from .service import invoice_model
+
     class Site(DefaultConfiguration):
         def applications_section(self, cfg):
+            cfg.databases(handler_class=AsqueelDbHandler).database(code="invoices", source=invoice_model())
             cfg.applications().application(code='pages', mount='',
                 app_class=SelectionTrialApplication, pages=pages, **options).request(body='raw')
 

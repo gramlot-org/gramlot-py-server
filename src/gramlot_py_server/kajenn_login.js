@@ -58,6 +58,7 @@ function openDialog(document) {
     dialog.append(frame);
     document.body.append(dialog);
     return new Promise(resolve => {
+        let ready = false;
         const finish = status => {
             window.removeEventListener('message', listen);
             dialog.close();
@@ -67,11 +68,16 @@ function openDialog(document) {
         const listen = event => {
             if (event.origin !== window.location.origin || event.source !== frame.contentWindow) return;
             const status = event.data?.type === 'kajenn-login' ? event.data.status : null;
+            if (status === 'ready') ready = true;
             if (status === 'signed-in' || status === 'cancelled') finish(status);
         };
         window.addEventListener('message', listen);
-        // Escape on the outer dialog cancels; the frame posts its own cancel for its button.
-        dialog.addEventListener('cancel', event => { event.preventDefault(); finish('cancelled'); });
+        // Once ready, only the frame knows whether a sign-in is already committing.
+        dialog.addEventListener('cancel', event => {
+            event.preventDefault();
+            if (!ready) return finish('cancelled');
+            frame.contentWindow.postMessage({type: 'kajenn-login', action: 'cancel'}, window.location.origin);
+        });
         dialog.showModal();
     });
 }

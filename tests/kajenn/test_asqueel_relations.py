@@ -27,7 +27,7 @@ def model_config():
 class Page(AsqueelRelations):
     relation_roots = ('app.customer',)
     def async_db(self, name):
-        return _current_request.get().async_db(name)
+        return _current_request.get().get_async_db(name)
 
 
 def test_relation_tree_authors_the_inspector_action():
@@ -64,7 +64,7 @@ def test_group_name_collision_is_rejected():
     table.colgroup('id', name_long='Identifiers').column('code', dtype='T')
     db = AsqueelDb(config)
     class Request:
-        def async_db(self, name): return db
+        def get_async_db(self, name): return db
     token = _current_request.set(Request())
     try:
         with pytest.raises(ValueError, match='Field and group names collide'):
@@ -77,7 +77,7 @@ def test_group_name_collision_is_rejected():
 def test_asqueel_levels_are_lazy_and_restricted():
     db = AsqueelDb(model_config())
     class Request:
-        def async_db(self, name):
+        def get_async_db(self, name):
             assert name is None
             return db
     token = _current_request.set(Request())

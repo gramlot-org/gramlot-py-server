@@ -10,8 +10,9 @@ from cryptography.fernet import Fernet
 from genro_tytx import from_tytx, to_tytx
 import kajenn
 from gramlot.server import GramlotServer
-from kajenn import AsgiServer
+from kajenn import AsgiServer, BaseServer, DbHandlerBase
 from kajenn_support import running_kajenn
+from gramlot_py_server.kajennspa import Application, Page, PageStore
 from page_store_checks import channel, open_page
 
 pytestmark = pytest.mark.skipif(
@@ -349,3 +350,52 @@ async def test_websocket_change_waits_for_rpc_store_access(tmp_path):
                     await task
                 assert from_tytx((await snapshot)["text"])["op"] == "snapshot"
                 assert (await scoped_rpc(client, pid, "visit"))["value"] == "socket"
+
+
+class _NamedSession:
+    """The object a test database gives a call: it returns its database name."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def fetch(self):
+        return self.name
+
+
+class _NamedHandler(DbHandlerBase):
+    """A Kajenn database handler that gives each call a ``_NamedSession``."""
+
+    terminals = ("fetch",)
+
+    def add_database(self, name, params):
+        pass
+
+    def take(self, name, call):
+        return _NamedSession(name)
+
+    def release(self, call):
+        pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_default", [True, False])
+async def test_page_and_store_select_kajenn_databases_by_name(tmp_path, with_default):
+    app = Application(mount="")
+    dispatcher = app.add_pages("pages", tmp_path)
+    server = BaseServer(applications=[app])
+    if with_default:
+        server.add_database("default", {}, _NamedHandler)
+    server.add_database("reports", {}, _NamedHandler)
+    call = server.requests.register({"type": "http", "path": "/pages"})
+    try:
+        page = Page(application=app)
+        store = PageStore()
+        store._database_access = dispatcher.gramlot_server._database_access
+        names = [None, "reports"] if with_default else ["reports"]
+        for host in (page, store):
+            for name in names:
+                assert host.db(name).fetch() == (name or "default")
+                assert await host.async_db(name).fetch() == (name or "default")
+    finally:
+        await call.run_cleanups()
+        server.requests.unregister(call)

@@ -5,7 +5,6 @@ import asyncio
 import logging
 
 from genro_tytx import to_tytx
-from gramlot import ChatPageStore
 from gramlot.server import PageExpired
 from gramlot.server.upload import UPLOAD_BLOCK_SIZE, _UploadRegistry
 
@@ -89,12 +88,12 @@ class _AsgiUploadAdapter(base.Adapter):
             return await self._send(send, self.refuse("GET"))
         try:
             page_id, ref = relative.removeprefix("/gramlot/attachment/").split("/")
-            store = self.gramlot_server.page_store(page_id, owner=owner)
-            if not isinstance(store, ChatPageStore):
-                return await self._send(send, self.reply(404, "Unknown attachment"))
-            stream, media = store.attachments.open_image(ref)
+            opened = self.gramlot_server.open_chat_attachment(page_id, ref, owner=owner)
         except (ValueError, KeyError, PageExpired):
+            opened = None
+        if opened is None:
             return await self._send(send, self.reply(404, "Unknown attachment"))
+        stream, media = opened
         with stream:
             await send({"type": "http.response.start", "status": 200, "headers": [
                 (b"content-type", media.encode("ascii")),

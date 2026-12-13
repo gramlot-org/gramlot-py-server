@@ -46,6 +46,8 @@ from .storage import Storage
 
 TEXT = "text/plain; charset=utf-8"
 JSON = "application/json"
+# The RPC answer is one JSONL document (GC-230 §020).
+JSONL = "application/jsonl"
 JAVASCRIPT = "text/javascript; charset=utf-8"
 NO_STORE = "no-store"
 # The runtime and the core themes: the browser may keep them but must revalidate them with ETag.
@@ -448,7 +450,7 @@ class Adapter:
                 result = await server.call(text, owner=request.owner, identity=request.identity)
             except InvalidRequest:
                 return self.reply(400, "Invalid envelope")
-            return self.reply(200, result, JSON)
+            return self.reply(200, result, JSONL, headers=(("X-TYTX-Transport", "jsonl"),))
         try:
             page_id = server.close_page_id(text)
             await self._close_page(page_id, request.owner)

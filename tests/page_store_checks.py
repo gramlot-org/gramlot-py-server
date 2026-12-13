@@ -9,6 +9,7 @@ import httpx
 import pytest
 from genro_tytx import from_tytx, to_tytx
 from genro_bag import Bag
+from rpc_checks import server_message
 
 PAGES = Path(__file__).parent / "fixtures" / "page_store"
 
@@ -80,14 +81,14 @@ class PageStore(BaseStore):
                                     evt='upd_value', value='answer', attr={}))
                 else:
                     await send(dict(op='publish', id='work', topic='process', payload={'request':'answer'}))
-                    assert from_tytx((await receive())['text'])['value'] == 'ok'
+                    assert server_message((await receive())['text'])['value'] == 'ok'
                 try:
-                    update = from_tytx((await receive())['text'])
+                    update = server_message((await receive())['text'])
                     assert (update['path'], update['value']) == ('feedback', 'Working')
                     assert store.data.get_item('work.result') == ''
                 finally:
                     store.release.set()
-                updates = [from_tytx((await receive())['text']) for _ in range(3)]
+                updates = [server_message((await receive())['text']) for _ in range(3)]
                 assert [(m['path'], m['value']) for m in updates] == [
                     ('feedback', 'Finishing'), ('result', 'answer'), ('feedback', '')]
         app.gramlot_server.close_all()
@@ -106,15 +107,15 @@ class PageStore(BaseStore):
                 async def roundtrip():
                     await send(dict(op="publish", id="request", pageId=child, targetPageId=target,
                                     topic="reply", payload={"value": "from child"}))
-                    assert from_tytx((await receive())["text"]) == dict(
+                    assert server_message((await receive())["text"]) == dict(
                         id="request", pageId=child, contentType="data", value="ok")
-                    event = from_tytx((await receive())["text"])
+                    event = server_message((await receive())["text"])
                     assert (event["op"], event["pageId"], event["topic"]) == ("publish", child, "received")
                     assert event["payload"]["record"].get_item("value") == "from child"
                     assert event["metadata"] == {"pageId": target}
                     assert "id" not in event
                     await send(rpc("still-alive", value=1))
-                    assert from_tytx((await receive())["text"])["id"] == "still-alive"
+                    assert server_message((await receive())["text"])["id"] == "still-alive"
 
                 if separate_socket:
                     async with channel(app, cookie, target):
@@ -138,22 +139,22 @@ class PageStore(BaseStore):
                     await target_send(dict(op="subscribe", binderId="b", path="order"))
                     await target_receive()
                     await send(dict(op="publish", id="own", topic="set_quantity", payload={"quantity": "4"}))
-                    assert from_tytx((await receive())["text"])["value"] == "ok"
-                    own = [from_tytx((await receive())["text"]) for _ in range(3)]
+                    assert server_message((await receive())["text"])["value"] == "ok"
+                    own = [server_message((await receive())["text"]) for _ in range(3)]
                     assert [(m["path"], str(m["value"])) for m in own] == [
                         ("quantity", "4"), ("total", "50.00"), ("status", "Calculated on the server")]
                     assert all(m["pageId"] == primary and m["op"] == "change" for m in own)
                     await send(dict(op="publish", id="other", targetPageId=target, topic="set_quantity", payload={"quantity": "8"}))
-                    other = [from_tytx((await target_receive())["text"]) for _ in range(3)]
+                    other = [server_message((await target_receive())["text"]) for _ in range(3)]
                     assert all(m["pageId"] == target and m["binderId"] == "b" for m in other)
                     assert other[0]["value"] == "8" and str(other[1]["value"]) == "100.00"
-                    acknowledgement = from_tytx((await receive())["text"])
+                    acknowledgement = server_message((await receive())["text"])
                     assert acknowledgement == dict(id="other", pageId=primary, contentType="data", value="ok")
                     # Unknown topics have no subscribers or retained delivery, but are accepted.
                     await send(dict(op="publish", id="unknown", topic="unknown", payload={}))
-                    assert from_tytx((await receive())["text"])["value"] == "ok"
+                    assert server_message((await receive())["text"])["value"] == "ok"
                     await send(rpc("barrier", value="still alive"))
-                    assert from_tytx((await receive())["text"])["id"] == "barrier"
+                    assert server_message((await receive())["text"])["id"] == "barrier"
                     owner = client.cookies["gramlot_owner"]
                     assert app.gramlot_server.page_store(primary, owner=owner).data.get_item("order.quantity") == "4"
         app.gramlot_server.close_all()
@@ -169,8 +170,8 @@ class PageStore(BaseStore):
                 await send(dict(op="subscribe", pageId=child, binderId="c", path="order"))
                 await receive()
                 await send(dict(op="publish", id="child", pageId=child, topic="set_quantity", payload={"quantity": "7"}))
-                assert from_tytx((await receive())["text"]) == dict(id="child", pageId=child, contentType="data", value="ok")
-                messages = [from_tytx((await receive())["text"]) for _ in range(3)]
+                assert server_message((await receive())["text"]) == dict(id="child", pageId=child, contentType="data", value="ok")
+                messages = [server_message((await receive())["text"]) for _ in range(3)]
                 assert all(message["pageId"] == child for message in messages)
                 owner = client.cookies["gramlot_owner"]
                 assert app.gramlot_server.page_store(primary, owner=owner).data.get_item("order.quantity") == "2"
@@ -197,7 +198,7 @@ class PageStore(BaseStore):
                 await send(dict(op="attach", pageId=child))
                 for page in (primary, child):
                     await send(dict(op="subscribe", pageId=page, binderId="a", path="order"))
-                    assert from_tytx((await receive())["text"])["op"] == "snapshot"
+                    assert server_message((await receive())["text"])["op"] == "snapshot"
                 await send(dict(rpc("pending", "delayed_echo", value="alive", delay=0.01), pageId=sender))
                 message = dict(op="publish", id="rejected", pageId=sender, topic="set_quantity", targetPageId=target,
                                payload={"quantity": "99"})
@@ -208,7 +209,7 @@ class PageStore(BaseStore):
                 elif invalid == "subscriber":
                     message["payload"] = {}
                 await send(message)
-                responses = {m["id"]: m for m in [from_tytx((await receive())["text"]) for _ in range(2)]}
+                responses = {m["id"]: m for m in [server_message((await receive())["text"]) for _ in range(2)]}
                 refused = responses["rejected"]
                 assert refused["pageId"] == sender
                 if invalid == "subscriber":
@@ -224,15 +225,15 @@ class PageStore(BaseStore):
                     assert app.gramlot_server.page_store(page, owner=owner).data.get_item("order.quantity") == "2"
                     await send(dict(op="change", pageId=page, binderId="a", path="quantity",
                                     evt="upd_value", value="3", attr={}))
-                    changes = [from_tytx((await receive())["text"]) for _ in range(2)]
+                    changes = [server_message((await receive())["text"]) for _ in range(2)]
                     assert [(m["pageId"], m["path"]) for m in changes] == [(page, "total"), (page, "status")]
                     await send(dict(op="publish", id="valid", pageId=page, topic="set_quantity", payload={"quantity": "4"}))
-                    assert from_tytx((await receive())["text"]) == dict(id="valid", pageId=page, contentType="data", value="ok")
-                    changes = [from_tytx((await receive())["text"]) for _ in range(2)]
+                    assert server_message((await receive())["text"]) == dict(id="valid", pageId=page, contentType="data", value="ok")
+                    changes = [server_message((await receive())["text"]) for _ in range(2)]
                     assert [m["path"] for m in changes] == ["quantity", "total"]
                     assert all(m["pageId"] == page for m in changes)
                     await send(dict(rpc("after", value="still alive"), pageId=page))
-                    assert from_tytx((await receive())["text"])["value"] == "still alive"
+                    assert server_message((await receive())["text"])["value"] == "still alive"
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
@@ -241,7 +242,7 @@ class PageStore(BaseStore):
         release = asyncio.Event()
         entered = asyncio.Event()
         async def hold_acceptance(event):
-            if event["type"] == "websocket.send" and from_tytx(event["text"]).get("id") == "accepted":
+            if event["type"] == "websocket.send" and server_message(event["text"]).get("id") == "accepted":
                 entered.set()
                 await release.wait()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
@@ -252,13 +253,13 @@ class PageStore(BaseStore):
                 await receive()
                 await send(dict(op="publish", id="accepted", topic="set_quantity", payload={"quantity": "4"}))
                 try:
-                    ack = from_tytx((await receive())["text"])
+                    ack = server_message((await receive())["text"])
                     assert ack["id"] == "accepted" and ack["value"] == "ok"
                     await asyncio.wait_for(entered.wait(), 2)
                     assert store.data.get_item("order.quantity") == "2"
                 finally:
                     release.set()
-                changes = [from_tytx((await receive())["text"]) for _ in range(3)]
+                changes = [server_message((await receive())["text"]) for _ in range(3)]
                 assert [m["path"] for m in changes] == ["quantity", "total", "status"]
         app.gramlot_server.close_all()
 
@@ -282,26 +283,26 @@ class PageStore(BaseStore):
             async with channel(app, cookie, primary) as (_, send, receive):
                 await send(dict(rpc("main", "main"), contentType="source"))
                 # Building the first Source includes loading the standard collections.
-                main = from_tytx((await receive(timeout=30))["text"])
+                main = server_message((await receive(timeout=30))["text"])
                 assert main["id"] == "main" and main["pageId"] == primary
                 assert main["contentType"] == "source" and isinstance(main["value"], Bag)
                 await send(rpc("slow", "delayed_echo", value="late", delay=0.05))
                 await send(rpc("fast", value="early"))
-                first = from_tytx((await receive())["text"])
+                first = server_message((await receive())["text"])
                 assert (first["id"], first["value"]) == ("fast", "early")
                 await send(dict(op="subscribe", binderId="a", path="order"))
-                assert from_tytx((await receive())["text"])["op"] == "snapshot"
-                assert from_tytx((await receive())["text"])["id"] == "slow"
+                assert server_message((await receive())["text"])["op"] == "snapshot"
+                assert server_message((await receive())["text"])["id"] == "slow"
                 for call_id, name, code in [
                     ("failed", "failing", "application_error"),
                     ("missing", "not_declared", "not_found"),
                     ("denied", "restricted", "not_authenticated"),
                 ]:
                     await send(rpc(call_id, name))
-                    message = from_tytx((await receive())["text"])
+                    message = server_message((await receive())["text"])
                     assert message["id"] == call_id and message["error"]["code"] == code
                 await send(rpc("after-errors", value=42))
-                assert from_tytx((await receive())["text"])["value"] == 42
+                assert server_message((await receive())["text"])["value"] == 42
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
@@ -315,15 +316,15 @@ class PageStore(BaseStore):
                 await send(rpc("same", "delayed_echo", value="primary", delay=0.05))
                 await send(dict(rpc("same", "delayed_echo", value="child", delay=0.1), pageId=child))
                 await send(dict(op="cancel", pageId=child, id="same"))
-                message = from_tytx((await receive())["text"])
+                message = server_message((await receive())["text"])
                 assert (message["pageId"], message["value"]) == (primary, "primary")
                 await send(dict(rpc("barrier", "delayed_echo", value="done", delay=0.1), pageId=child))
-                message = from_tytx((await receive())["text"])
+                message = server_message((await receive())["text"])
                 assert (message["pageId"], message["id"]) == (child, "barrier")
                 await send(dict(rpc("detached", "delayed_echo", value="late", delay=0.1), pageId=child))
                 await send(dict(op="detach", pageId=child))
                 await send(rpc("after-detach", "delayed_echo", value="alive", delay=0.15))
-                assert from_tytx((await receive())["text"])["id"] == "after-detach"
+                assert server_message((await receive())["text"])["id"] == "after-detach"
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
@@ -412,18 +413,18 @@ class PageStore(BaseStore):
                 assert opened["type"] == "websocket.accept"
                 for binder in ("a", "b"):
                     await send(dict(op="subscribe", binderId=binder, path="order"))
-                    message = from_tytx((await receive())["text"])
+                    message = server_message((await receive())["text"])
                     assert message["op"] == "snapshot"
                     assert message["value"].get_item("quantity") == "2"
                 await send(dict(op="change", binderId="a", path="quantity",
                                 evt="upd_value", value="3", attr={}))
-                messages = [from_tytx((await receive())["text"]) for _ in range(5)]
+                messages = [server_message((await receive())["text"]) for _ in range(5)]
                 assert [(m["binderId"], m["path"]) for m in messages] == [
                     ("b", "quantity"), ("a", "total"), ("b", "total"), ("a", "status"), ("b", "status")]
                 rpc = await client.post("/py/gramlot/rpc", content=to_tytx(dict(
                     id="rpc-one", pageId=page_id, contentType="data", name="echo", params={"value": "HTTP"})),
                     headers={"content-type": "application/json"})
-                assert from_tytx(rpc.text)["value"] == "HTTP"
+                assert server_message(rpc.text)["value"] == "HTTP"
                 await send(dict(op="unsubscribe", binderId="b"))
                 await send(dict(op="change", binderId="a", path="status", evt="del", value=None, attr={}))
             assert page_id not in app.gramlot_server._pages
@@ -440,18 +441,18 @@ class PageStore(BaseStore):
                 await send(dict(op="attach", pageId=child))
                 for target in (primary, child):
                     await send(dict(op="subscribe", pageId=target, binderId="same-id", path="order"))
-                    message = from_tytx((await receive())["text"])
+                    message = server_message((await receive())["text"])
                     assert message["pageId"] == target
                     assert message["value"].get_item("quantity") == "2"
                 await send(dict(op="change", pageId=child, binderId="same-id", path="quantity",
                                 evt="upd_value", value="7", attr={}))
-                messages = [from_tytx((await receive())["text"]) for _ in range(2)]
+                messages = [server_message((await receive())["text"]) for _ in range(2)]
                 assert [(m["pageId"], m["path"]) for m in messages] == [(child, "total"), (child, "status")]
                 owner = client.cookies["gramlot_owner"]
                 assert app.gramlot_server.page_store(primary, owner=owner).data.get_item("order.quantity") == "2"
                 await send(dict(op="detach", pageId=child))
                 await send(dict(op="change", binderId="same-id", path="quantity", evt="upd_value", value="3", attr={}))
-                assert from_tytx((await receive())["text"])["pageId"] == primary
+                assert server_message((await receive())["text"])["pageId"] == primary
                 await receive()
                 assert child not in app.gramlot_server._pages
                 assert child not in app._store_channel._store_channels
@@ -486,10 +487,10 @@ class PageStore(BaseStore):
                 await receive()
                 await client.post("/gramlot/close", json={"pageId": child})
                 await send(dict(op="unsubscribe", pageId=child, binderId="child"))
-                assert from_tytx((await receive())["text"]) == {"op": "closed", "pageId": child}
+                assert server_message((await receive())["text"]) == {"op": "closed", "pageId": child}
                 await send(dict(op="detach", pageId=child))
                 await send(dict(op="subscribe", binderId="primary", path="order"))
-                assert from_tytx((await receive())["text"])["op"] == "snapshot"
+                assert server_message((await receive())["text"])["op"] == "snapshot"
                 assert primary in app.gramlot_server._pages
         app.gramlot_server.close_all()
 
@@ -506,7 +507,7 @@ class PageStore(BaseStore):
                     await other_send(dict(op="attach", pageId=primary))
                     assert (await other_receive())["code"] == 1008
                 await send(dict(op="subscribe", binderId="a", path="order"))
-                assert from_tytx((await receive())["text"])["pageId"] == primary
+                assert server_message((await receive())["text"])["pageId"] == primary
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
@@ -588,18 +589,18 @@ class PageStore(BaseStore):
             store = app.gramlot_server.page_store(page_id, owner=client.cookies['gramlot_owner'])
             async with channel(app, cookie, page_id) as (_, send, receive):
                 await send(dict(op='subscribe', binderId='view', path='work'))
-                snapshot = from_tytx((await receive())['text'])
+                snapshot = server_message((await receive())['text'])
                 counters = [snapshot['value'].get_item('counter')]
                 for index in range(10):
                     await send(dict(op='change', binderId='view', path='request',
                                     evt='upd_value', value=f'r{index}', attr={}))
                 replies = []
                 while counters[-1] != 10 or len(replies) != 10:
-                    message = from_tytx((await receive())['text'])
+                    message = server_message((await receive())['text'])
                     if message['path'] == 'counter':
                         counters.append(message['value'])
                         # The controller's write follows its trigger: nothing interleaves.
-                        following = from_tytx((await receive())['text'])
+                        following = server_message((await receive())['text'])
                         assert (following['path'], following['value']) == ('double', message['value'] * 2)
                     else:
                         assert message['path'] == 'reply'
@@ -635,10 +636,10 @@ class PageStore(BaseStore):
             store = app.gramlot_server.page_store(page_id, owner=client.cookies['gramlot_owner'])
             async with channel(app, cookie, page_id) as (_, send, receive):
                 await send(dict(op='subscribe', binderId='view', path='status'))
-                assert from_tytx((await receive())['text'])['op'] == 'snapshot'
-                assert from_tytx((await receive())['text'])['value'] == 'loading'
+                assert server_message((await receive())['text'])['op'] == 'snapshot'
+                assert server_message((await receive())['text'])['value'] == 'loading'
                 # The browser fails its PageStoreConnection on this message and closes the socket.
-                assert from_tytx((await receive())['text']) == {'op': 'closed', 'pageId': page_id}
+                assert server_message((await receive())['text']) == {'op': 'closed', 'pageId': page_id}
                 await send(dict(op='change', binderId='view', path='', evt='upd_value', value='x', attr={}))
                 assert (await receive())['code'] == 1008
             assert store._closed

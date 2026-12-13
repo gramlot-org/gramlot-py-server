@@ -42,10 +42,18 @@ try {
             });
             const errors = [];
             const sockets = [];
+            // A source call travels on HTTP, never on the WebSocket (GC-230 §020); other RPC uses the WebSocket.
+            const isSource = text => /\\?"contentType\\?":\\?"source\\?"/.test(text ?? '');
             const httpRpcs = [];
+            const sourceRpcs = [];
+            const socketSources = [];
             page.context().on('request', request => {
-                if (new URL(request.url()).pathname.endsWith('/gramlot/rpc')) httpRpcs.push(request.url());
+                if (!new URL(request.url()).pathname.endsWith('/gramlot/rpc')) return;
+                (isSource(request.postData()) ? sourceRpcs : httpRpcs).push(request.url());
             });
+            page.context().on('websocket', socket => socket.on('framesent', frame => {
+                if (isSource(frame.payload)) socketSources.push(frame.payload);
+            }));
             page.on('pageerror', error => errors.push(error.message));
             page.on('websocket', socket => sockets.push(socket));
             await page.goto(`http://127.0.0.1:${port}/py/`);
@@ -80,6 +88,8 @@ try {
             assert.deepEqual(rpcChecks, {order: ['fast', 'slow'], error: 'Record not found',
                 cancelled: 'Cancelled by caller', sync: false, pending: 0});
             assert.deepEqual(httpRpcs, []);
+            assert.ok(sourceRpcs.length > 0);
+            assert.deepEqual(socketSources, []);
             // Python-authored publication activates the PageStore's subscribed controller.
             await page.locator('#publish-quantity').fill('6');
             await page.locator('#publish-quantity-button').click();
@@ -226,6 +236,8 @@ try {
             assert.equal(await page.evaluate(() => window.storeSocketCount), 1);
             assert.deepEqual(errors, []);
             assert.deepEqual(httpRpcs, []);
+            assert.ok(sourceRpcs.length > 0);
+            assert.deepEqual(socketSources, []);
             // Closing an intermediate popup closes its own popup, preserving siblings.
             const childPromise = page.waitForEvent('popup');
             await page.locator('#open-child').click();
@@ -258,7 +270,44 @@ try {
             await Promise.all(closed);
             assert.deepEqual(errors, []);
             assert.deepEqual(httpRpcs, []);
+            assert.ok(sourceRpcs.length > 0);
+            assert.deepEqual(socketSources, []);
             console.log(`${engine}: one family protocol, publish/RPC/binders, nested popup closure, Source removal and native primary closure passed`);
+
+            // The server side closes the socket while calls are pending. This adapter does not announce
+            // pageStoreReconnect, so the channel fails: each pending call rejects, and no error is uncaught.
+            const dropped = await context.newPage();
+            const droppedErrors = [];
+            dropped.on('pageerror', error => droppedErrors.push(error.message));
+            let storeRoute = null;
+            await dropped.routeWebSocket(/\/gramlot\/store/, route => {
+                route.connectToServer();
+                storeRoute = route;
+            });
+            await dropped.goto(`http://127.0.0.1:${port}/py/`);
+            await dropped.waitForFunction(() => window.gramlot?.data.getItem('view.order.quantity') === '2');
+            assert.equal(await dropped.evaluate(() => window.gramlot.capabilities.includes('pageStoreReconnect')), false);
+            await dropped.evaluate(() => {
+                const rpc = window.gramlot.rpc;
+                window.pendingCalls = Promise.allSettled([
+                    rpc.call('data', 'delayed_echo', {value: 'first', delay: 5}),
+                    rpc.call('data', 'delayed_echo', {value: 'second', delay: 5}),
+                ]).then(results => results.map(result => result.status === 'rejected' ? result.reason.message : result.value));
+            });
+            await dropped.waitForFunction(() => [...window.gramlot._pageStore.calls.values()].filter(call => call.sent).length === 2);
+            await storeRoute.close({code: 1011, reason: 'server closed the socket'});
+            const disconnect = await dropped.evaluate(async () => {
+                const outcomes = await window.pendingCalls;
+                let later;
+                try { await window.gramlot.rpc.call('data', 'echo', {value: 'after'}); } catch (error) { later = error.message; }
+                const store = window.gramlot._pageStore;
+                return {outcomes, later, closed: store.closed, error: store.error?.message, pending: store.calls.size};
+            });
+            assert.deepEqual(disconnect, {outcomes: ['PageStore disconnected (1011)', 'PageStore disconnected (1011)'],
+                later: 'PageStore disconnected (1011)', closed: true, error: 'PageStore disconnected (1011)', pending: 0});
+            assert.deepEqual(droppedErrors, []);
+            await dropped.close();
+            console.log(`${engine}: server socket close rejects the pending calls with a clear error and no uncaught error`);
         } finally { await browser.close(); }
     }
 } catch (error) {

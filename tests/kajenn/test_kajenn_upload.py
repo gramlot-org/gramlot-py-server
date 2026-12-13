@@ -3,7 +3,8 @@ import hashlib
 from unittest.mock import AsyncMock
 
 import pytest
-from genro_tytx import from_tytx, to_tytx
+from genro_tytx import to_tytx
+from rpc_checks import server_message
 from gramlot.server.upload import UPLOAD_BLOCK_SIZE
 
 from kajenn_support import auth_site
@@ -48,7 +49,7 @@ async def prepare(client, page_id, size, **options):
                     "fields": {}, "context": {}}}}
     reply = await client.post("/gramlot/rpc", content=to_tytx(envelope),
                               headers={"content-type": "application/json"}, **options)
-    grant = from_tytx(reply.text)["value"]
+    grant = server_message(reply.text)["value"]
     return {"content-type": "application/octet-stream", "x-gramlot-page-id": page_id,
             "x-gramlot-transfer-id": grant["transferId"], "x-gramlot-upload-token": grant["authorization"], "x-gramlot-upload-offset": "0"}
 
@@ -94,8 +95,8 @@ async def test_admit_before_read_and_stream_large_file(tmp_path):
                                       auth=ada, content=body())
             assert reply.status_code == 200
             if offset + len(block) < len(payload):
-                assert from_tytx(reply.text) == {"state": "pending", "offset": offset + len(block)}
-        assert from_tytx(reply.text) == {"state": "completed", "result": {
+                assert server_message(reply.text) == {"state": "pending", "offset": offset + len(block)}
+        assert server_message(reply.text) == {"state": "completed", "result": {
             "size": len(payload), "largest": UPLOAD_BLOCK_SIZE, "digest": hashlib.sha256(payload).hexdigest()}}
         assert (await client.post("/gramlot/upload", headers=headers, auth=ada, content=unread())).status_code == 403
 
@@ -146,7 +147,7 @@ async def test_abort_partial_transfer(tmp_path, stop):
                                 "name": "cancel", "params": {"transferId": headers["x-gramlot-transfer-id"]}}
                     reply = await client.post("/gramlot/rpc", content=to_tytx(envelope),
                                               headers={"content-type": "application/json"})
-                    assert from_tytx(reply.text)["value"] == {"state": "unsaved"}
+                    assert server_message(reply.text)["value"] == {"state": "unsaved"}
                 assert await transfer.status() == {"state": "unsaved"}
                 resume.set()
             await task

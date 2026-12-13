@@ -1,8 +1,7 @@
 """The site test of every adapter: several applications in one process."""
-import json
 import re
 
-from rpc_checks import envelope
+from rpc_checks import envelope, rpc_value
 
 SITE_PAGE = """from gramlot import Page as BasePage, endpoint
 class Page(BasePage):
@@ -94,5 +93,5 @@ def site_calls(answers):
 
 def check_site_calls(answers):
     """Check ``answers``: the text of the answer to each call of ``site_calls``."""
-    assert [json.loads(answer)["value"] for answer in answers] == [
+    assert [rpc_value(answer) for answer in answers] == [
         value for _, code in SITE_INDEXES for value in (code, f"note of {code}")]

@@ -7,7 +7,6 @@ import django
 from django.conf import settings
 from django.test import Client
 from django.urls import clear_url_caches, include, path
-from genro_tytx import from_tytx
 
 from gallery_checks import page_id
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
@@ -63,16 +62,17 @@ def test_page_source_lifecycle_and_owner(tmp_path):
 
     main = rpc(client)
     assert main.status_code == 200
-    assert main["Content-Type"] == "application/json"
-    assert from_tytx(rpc_source(main.content)).nodes[0].value == "Hello Django"
+    assert main["Content-Type"] == "application/jsonl"
+    assert main["X-TYTX-Transport"] == "jsonl"
+    assert rpc_source(main.content.decode()).nodes[0].value == "Hello Django"
     source = rpc(client, "detail", {"name": "Ada"})
     assert source.status_code == 200
-    assert from_tytx(rpc_source(source.content)).nodes[0].value == "Ada"
+    assert rpc_source(source.content.decode()).nodes[0].value == "Ada"
     stranger = Client(enforce_csrf_checks=True)
-    assert rpc_outcome(rpc(stranger).content) == "page_expired"
+    assert rpc_outcome(rpc(stranger).content.decode()) == "page_expired"
     assert client.post("/hello/gramlot/close", json.dumps({"pageId": page_id}),
                        content_type="application/json").status_code == 200
-    assert rpc_outcome(rpc(client).content) == "page_expired"
+    assert rpc_outcome(rpc(client).content.decode()) == "page_expired"
 
 
 def test_rejects_invalid_requests(tmp_path):
@@ -103,7 +103,7 @@ def test_rejects_invalid_requests(tmp_path):
                        content_type="application/json").status_code == 400
     assert client.post("/hello/gramlot/close", "{}", content_type="application/json").status_code == 400
     unknown = client.post(endpoint, envelope(page_id, "unknown"), content_type="application/json")
-    assert rpc_outcome(unknown.content) == "not_found"
+    assert rpc_outcome(unknown.content.decode()) == "not_found"
 
 
 def test_application_errors_are_not_reported_as_missing_pages(tmp_path):
@@ -123,7 +123,7 @@ def test_application_errors_are_not_reported_as_missing_pages(tmp_path):
     page_id = re.search(rb'"pageId":"(Z[0-9A-Za-z]{21})"', opened.content).group(1).decode()
     response = client.post("/hello/gramlot/rpc", envelope(page_id), content_type="application/json")
     assert response.status_code == 200
-    assert rpc_outcome(response.content) == "application_error"
+    assert rpc_outcome(response.content.decode()) == "application_error"
 
 
 STRICT_CSP = "script-src 'nonce-{nonce}'; object-src 'none'; base-uri 'none'"
@@ -335,7 +335,7 @@ def test_the_registered_pages_are_forgotten_at_exit(tmp_path):
     integration.finalizer()
     assert integration.gramlot_server._pages == {}
     main = client.post("/hello/gramlot/rpc", envelope(page_id(document)), content_type="application/json")
-    assert rpc_outcome(main.content) == "page_expired"
+    assert rpc_outcome(main.content.decode()) == "page_expired"
 
 
 def test_a_page_store_with_on_startup_is_refused(tmp_path):

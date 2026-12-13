@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from genro_tytx import from_tytx
+from rpc_checks import server_message
 from gramlot.server import GramlotServer
 
 import gramlot_py_server.terminal_channel as terminal_channel
@@ -100,7 +100,7 @@ class TerminalChecks:
                     with pytest.raises(asyncio.TimeoutError):
                         await receive(timeout=0.2)
                     await store_send(rpc("r1", value="still here"))
-                    reply = from_tytx((await store_receive())["text"])
+                    reply = server_message((await store_receive())["text"])
                     assert reply["id"] == "r1" and reply["value"] == "still here", reply
                     total = received
                     await send(ack(received))

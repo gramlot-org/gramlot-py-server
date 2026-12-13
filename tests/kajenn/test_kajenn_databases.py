@@ -7,7 +7,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from genro_tytx import from_tytx, to_tytx
+from genro_tytx import to_tytx
+from rpc_checks import server_message
 from kajenn_support import running_kajenn
 from kajenn import AsgiServer
 from kajenn.config.templates import DefaultConfiguration
@@ -140,7 +141,7 @@ async def test_http_and_socket_share_backend_with_call_lifetime(tmp_path, databa
         async def http(name, **params):
             response = await client.post('/gramlot/rpc', content=to_tytx(dict(rpc('http', name, **params), pageId=page_id)),
                                          headers={'content-type': 'application/json'})
-            return from_tytx(response.text)
+            return server_message(response.text)
         assert (await http('read'))['value'] == 'Ada'
         assert (await http('read', database='named'))['value'] == 'Ada'
         assert (await http('write', fail=True))['error']['code'] == 'application_error'
@@ -151,28 +152,28 @@ async def test_http_and_socket_share_backend_with_call_lifetime(tmp_path, databa
             await send(dict(op='subscribe', binderId='customer', path='customer'))
             await receive()
             await send(dict(op='publish', id='load', topic='load', payload={}))
-            assert from_tytx((await receive())['text'])['value'] == 'ok'
-            changes = [from_tytx((await receive())['text']) for _ in range(3)]
+            assert server_message((await receive())['text'])['value'] == 'ok'
+            changes = [server_message((await receive())['text']) for _ in range(3)]
             assert [(m['path'], m['value']) for m in changes] == [('status','loading'), ('name','Ada'), ('status','loaded')]
             await send(rpc('barrier', 'read'))
-            assert from_tytx((await receive())['text'])['value'] == 'Ada'
+            assert server_message((await receive())['text'])['value'] == 'Ada'
             assert taken == released
             await send(dict(op='subscribe', binderId='request', path='request'))
             await receive()
             await send(dict(op='change', binderId='request', path='pkey', evt='ins', value=1, attr={}))
             while True:
-                change = from_tytx((await receive())['text'])
+                change = server_message((await receive())['text'])
                 if change.get('path') == 'status' and change.get('value') == 'loaded': break
             await send(rpc('after-binder', 'read'))
-            assert from_tytx((await receive())['text'])['value'] == 'Ada'
+            assert server_message((await receive())['text'])['value'] == 'Ada'
             assert taken == released
             await send(dict(op='publish', id='fail', topic='load', payload={'fail': True}))
-            assert from_tytx((await receive())['text'])['value'] == 'ok'
+            assert server_message((await receive())['text'])['value'] == 'ok'
             await receive()  # loading; subscriber failure is logged, not an RPC reply.
             await send(rpc('after-failure', 'read'))
-            assert from_tytx((await receive())['text'])['value'] == 'Ada'
+            assert server_message((await receive())['text'])['value'] == 'Ada'
             await send(rpc('save', 'write'))
-            assert from_tytx((await receive())['text'])['value'] == 'saved'
+            assert server_message((await receive())['text'])['value'] == 'saved'
         assert taken == released
         assert server.requests.in_flight == 0
         with sqlite3.connect(database[3]) as db:
@@ -184,7 +185,7 @@ async def test_async_access_and_cancellation_release(tmp_path, database):
     async with site(tmp_path, database) as (server, app, client, page_id, cookie, taken, released):
         async with channel(server, cookie, page_id) as (_, send, receive):
             await send(rpc('async', 'read_async'))
-            response = from_tytx((await receive())['text'])
+            response = server_message((await receive())['text'])
             if database[0] == 'django':
                 assert response['error']['code'] == 'application_error'
                 assert [obj for obj, _, _ in taken] == [obj for obj, _, _ in released]
@@ -199,7 +200,7 @@ async def test_async_access_and_cancellation_release(tmp_path, database):
             assert len(taken) == 2
             await send({'op': 'cancel', 'id': 'pending'})
             await send(rpc('barrier', 'read'))
-            assert from_tytx((await receive())['text'])['id'] == 'barrier'
+            assert server_message((await receive())['text'])['id'] == 'barrier'
         assert [obj for obj, _, _ in taken] == [obj for obj, _, _ in released]
         assert server.requests.in_flight == 0
 
@@ -218,7 +219,7 @@ async def test_http_close_waits_for_active_sync_controller(tmp_path, database):
         handler.take = slow_take
         async with channel(server, cookie, page_id) as (_, send, receive):
             await send(dict(op='publish', id='load', topic='load', payload={}))
-            assert from_tytx((await receive())['text'])['value'] == 'ok'
+            assert server_message((await receive())['text'])['value'] == 'ok'
             for _ in range(200):
                 if entered.is_set(): break
                 await asyncio.sleep(.005)

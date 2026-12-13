@@ -4,7 +4,6 @@ from importlib.resources import files
 
 import httpx
 import pytest
-from genro_tytx import from_tytx
 
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
                         check_owner_cookie, check_refusal, rules_pages, standard_css)
@@ -68,10 +67,11 @@ async def test_protocol_owner_limits_asset_and_close(tmp_path):
 
         main = await rpc(client)
         assert main.status_code == 200
-        assert main.headers["content-type"] == "application/json"
-        assert from_tytx(rpc_source(main.text)).nodes[0].value == "Hello"
+        assert main.headers["content-type"] == "application/jsonl"
+        assert main.headers["x-tytx-transport"] == "jsonl"
+        assert rpc_source(main.text).nodes[0].value == "Hello"
         remote = await rpc(client, "details", {"name": "Grace"})
-        assert from_tytx(rpc_source(remote.text)).nodes[0].value == "Grace"
+        assert rpc_source(remote.text).nodes[0].value == "Grace"
         assert rpc_outcome((await rpc(client, "missing")).text) == "not_found"
         for method in ("fail_lookup", "fail_runtime"):
             response = await rpc(client, method)

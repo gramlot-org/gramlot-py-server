@@ -5,7 +5,7 @@ from http.cookiejar import CookieJar
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 import pytest
-from genro_tytx import from_tytx
+from rpc_checks import server_message
 from gramlot.server import GramlotFileServer
 from gramlot_py_server.gallery import stage_tools
 from gramlot_py_server.ide import stage_ide
@@ -30,7 +30,7 @@ def test_document_rpc_enforces_root_and_remote_edit(tmp_path, framework, remote_
         def call(method, **params):
             request = Request(url + "/gramlot/rpc", data=envelope(page_id, method, params, "data").encode(),
                               headers={"Content-Type": "application/json"})
-            return from_tytx(client.open(request).read().decode())
+            return server_message(client.open(request).read().decode())
         document = call("document_read", root=str(documents), path="sample.py")["value"]
         assert document["writable"] is remote_edit
         assert call("workspace_open", root=str(tmp_path))["error"]["name"] == "PermissionError"

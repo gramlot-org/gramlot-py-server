@@ -110,9 +110,10 @@ five adapters answer the same paths:
 3. **Main.** The runtime posts the envelope
    `{"id", "pageId", "contentType": "source", "name": "main", "params": {}}`,
    as TYTX JSON, to `/gramlot/rpc`. The adapter passes the body text to
-   `GramlotServer.call`, which runs `Page.main(root)` on the server, and
-   answers the response envelope `{"id", "contentType", "value"}`: `value` is
-   the Source tree as TYTX. The runtime renders the DOM from it and installs
+   `GramlotServer.call`, which runs `Page.main(root)` on the server. The
+   answer is one JSONL document (`application/jsonl`): line 1 is the envelope
+   `{"__envelope": {"id", "contentType", "__blocks"}}`, then the Source tree as
+   one `.tytxl` Bag block. The runtime renders the DOM from it and installs
    the data binding.
 4. **Calls.** Every later call goes to `/gramlot/rpc` too: `contentType`
    `source` names a fragment, `data` an endpoint (`@endpoint`, called by

@@ -4,9 +4,34 @@ name: tests
 # its own extra, and for FastAPI also uvicorn, which runs it (GP-405).
 
 # Full suite only on request: run by hand or from Publish release with full_tests.
+# A manual run can name a git ref for each source dependency. The published-core,
+# repository and browser jobs then install that source in place of the PyPI release.
 on:
   workflow_dispatch:
+    inputs:
+      gramlot_ref:
+        description: Ref of gramlot-org/gramlot (empty for the PyPI release)
+        type: string
+        default: ""
+      gramlot_examples_ref:
+        description: Ref of gramlot-org/gramlot-examples (empty for the PyPI release)
+        type: string
+        default: ""
+      genro_bag_ref:
+        description: Ref of genro-org/genro-bag (empty for the PyPI release)
+        type: string
+        default: ""
+      genro_bag_js_ref:
+        description: Ref of genro-org/genro-bag-js, used to build the gramlot runtime (needs gramlot_ref)
+        type: string
+        default: ""
   workflow_call:
+
+env:
+  GRAMLOT_REF: ${{ inputs.gramlot_ref }}
+  GRAMLOT_EXAMPLES_REF: ${{ inputs.gramlot_examples_ref }}
+  GENRO_BAG_REF: ${{ inputs.genro_bag_ref }}
+  GENRO_BAG_JS_REF: ${{ inputs.genro_bag_js_ref }}
 
 permissions:
   contents: read
@@ -31,11 +56,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Install the released core and the adapter with its extras
         run: python -m pip install --upgrade gramlot -e ".[${{ matrix.extras || matrix.framework }},test]" coverage
       - name: Install the native Kajenn database handlers
         if: matrix.framework == 'kajenn'
         run: python -m pip install "kajenn-db[asqueel,sqlalchemy,django]"
+      - name: Install the source dependencies at the requested refs
+        run: python scripts/prepare_source_dependencies.py
       - name: Show the core version
         run: python -m pip show gramlot
       - name: Test with coverage
@@ -61,9 +91,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - run: python -m pip install --upgrade gramlot -e ".[test,uvicorn,django,flask,fastapi,kajenn]"
       - name: Install database backends for repository-wide contracts
         run: python -m pip install "kajenn-db[asqueel,sqlalchemy,django]"
+      - name: Install the source dependencies at the requested refs
+        run: python scripts/prepare_source_dependencies.py
       - run: python -m pytest -q tests/test_*.py
 
   browser:
@@ -78,6 +113,8 @@ jobs:
         with:
           node-version: "22"
       - run: python -m pip install --upgrade gramlot -e ".[uvicorn,django,flask,fastapi,kajenn,gallery]" "kajenn-db[asqueel]"
+      - name: Install the source dependencies at the requested refs
+        run: python scripts/prepare_source_dependencies.py
       - name: Install Playwright Chromium
         run: |
           npm install --prefix "$RUNNER_TEMP/playwright" --no-fund --no-audit playwright

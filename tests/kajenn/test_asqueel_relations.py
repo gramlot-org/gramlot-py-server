@@ -172,11 +172,11 @@ class Page(AsqueelRelations, BasePage):
             assert response.status_code == 200
             # A client cannot deserialize resolvers signed with the page's key.
             # Inspect the wire rows and the opaque tokens as the browser does.
-            result = json.loads(response.text.removesuffix('::JS'))
-            assert result.get('error') is None, result
-            value = result['value'].removesuffix('::X').removesuffix('::JS')
+            lines = [json.loads(line) for line in response.text.splitlines() if line]
+            assert lines[0]['__envelope'].get('error') is None, lines[0]
             return {'.'.join([*parent, label]): data
-                    for parent, label, _, data, _ in json.loads(value)['rows']}
+                    for parent, label, _, data, _ in (row for row in lines
+                                                      if isinstance(row, list))}
 
         signed = r'::RSLV:[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+'
         root = await call('')

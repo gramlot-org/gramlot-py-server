@@ -86,7 +86,7 @@ def test_gallery_save_rpc_respects_remote_edit(tmp_path, remote_edit):
     import re
     from http.cookiejar import CookieJar
     from urllib.request import HTTPCookieProcessor, Request, build_opener
-    from genro_tytx import from_tytx
+    from rpc_checks import server_message
     from conformance_checks import served
     from rpc_checks import envelope
 
@@ -98,7 +98,7 @@ def test_gallery_save_rpc_respects_remote_edit(tmp_path, remote_edit):
         page_id = json.loads(re.search(r'new PageBootstrap\((.+)\)\.run', html)[1])['config']['pageId']
         params = dict(key='trial-01', content=source['content'].replace('Before', 'After!'), revision=source['revision'])
         request = Request(url + '/gramlot/rpc', data=envelope(page_id, 'gallery_source_save', params, 'data').encode(), headers={'Content-Type': 'application/json'})
-        result = from_tytx(client.open(request).read().decode())
+        result = server_message(client.open(request).read().decode())
         if remote_edit:
             assert 'error' not in result
             assert "'After!'" in file.read_text()

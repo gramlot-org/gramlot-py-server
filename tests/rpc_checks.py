@@ -1,8 +1,8 @@
 """The envelope of ``POST /gramlot/rpc`` for the tests of every adapter (GC-230-020)."""
-import json
 from uuid import uuid4
 
-from genro_tytx import to_tytx
+from genro_tytx import from_tytx, to_tytx
+from gramlot.documents import is_answer, read_answer
 
 RPC_HEADERS = {"content-type": "application/json"}
 
@@ -13,15 +13,33 @@ def envelope(page_id, name="main", params=None, content_type="source"):
                     "name": name, "params": {} if params is None else params})
 
 
-def rpc_source(text):
-    """The fragment document (TYTX text) of a response envelope; fails on an outcome."""
-    response = json.loads(text)
+def rpc_value(text):
+    """The value of the RPC answer ``text`` (GC-230 §020): its first Bag block, else the ``value``
+    of the envelope; fails on an outcome."""
+    response, blocks = read_answer(text)
     assert "error" not in response, response["error"]
-    return response["value"]
+    return blocks[0] if blocks else response["value"]
+
+
+def rpc_source(text):
+    """The Source Bag of the RPC answer ``text``; fails on an outcome."""
+    return rpc_value(text)
 
 
 def rpc_outcome(text):
-    """The ``code`` of the outcome of a response envelope; fails on a value."""
-    response = json.loads(text)
+    """The ``code`` of the outcome of the RPC answer ``text``; fails on a value."""
+    response, _ = read_answer(text)
     assert "error" in response, response
     return response["error"]["code"]
+
+
+def server_message(text):
+    """The message ``text`` that a server sends on a WebSocket channel, as one dictionary. An RPC
+    answer gives its envelope with ``value``, the Bag block when there is one; any other message
+    (a push of the PageStore) is one TYTX value."""
+    if not is_answer(text):
+        return from_tytx(text)
+    response, blocks = read_answer(text)
+    if blocks:
+        response["value"] = blocks[0]
+    return response

@@ -29,6 +29,24 @@ from gramlot_py_server.scaffold import add_new
 LOGIN_MODULE = "/gramlot/kajenn-login.js"
 
 
+class _KajennDatabases:
+    """Gramlot's database access (``db(name)``, ``async_db(name)``) on a Kajenn application.
+
+    Gramlot copies this object to each Page and PageStore as ``_database_access``.
+    A Kajenn application gives ``db`` and ``async_db`` as properties for the default
+    database. This object selects a database by name with ``get_db`` and ``get_async_db``.
+    """
+
+    def __init__(self, application):
+        self.application = application
+
+    def db(self, name=None):
+        return self.application.get_db(name)
+
+    def async_db(self, name=None):
+        return self.application.get_async_db(name)
+
+
 class _KajennFileServer(_CollectionFileServer):
     """The core ``GramlotFileServer`` with the capability ``auth``.
 
@@ -39,7 +57,7 @@ class _KajennFileServer(_CollectionFileServer):
     """
 
     async def _run(self, request, owner, identity, response):
-        execution = self._database_access._execution
+        execution = self._kajenn_operations._execution
         token = execution.set((owner, request["pageId"]))
         try:
             return await super()._run(request, owner, identity, response)
@@ -47,12 +65,12 @@ class _KajennFileServer(_CollectionFileServer):
             execution.reset(token)
 
     async def _invoke(self, function, *args, **kwargs):
-        return await self._database_access._invoke_page(function, *args, **kwargs)
+        return await self._kajenn_operations._invoke_page(function, *args, **kwargs)
 
     async def _invoke_store(self, function, *args, **kwargs):
         """``PageStore.run_sync`` from the page's task: a registered Kajenn operation, as
         for the store channel, then ``_invoke_page`` (pool and database release)."""
-        async with self._database_access._store_request():
+        async with self._kajenn_operations._store_request():
             return await self._invoke(function, *args, **kwargs)
 
     @property
@@ -63,7 +81,7 @@ class _KajennFileServer(_CollectionFileServer):
     @property
     def server_adapter(self):
         """``LOGIN_MODULE`` when the site serves a login dialog (``Application.login_settings``), else None."""
-        return LOGIN_MODULE if self._database_access.login_settings is not None else None
+        return LOGIN_MODULE if self._kajenn_operations.login_settings is not None else None
 
     def evaluate_auth(self, rule, *, owner, identity):
         """``None`` when the tags of the avatar ``identity`` satisfy ``rule``, else
@@ -190,7 +208,8 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
         if mount_path is not None:
             raise TypeError("mount_path is the mount of the Kajenn application: declare mount in the site recipe")
         super().__init__(pages, **options)
-        self.gramlot_server._database_access = self
+        self.gramlot_server._kajenn_operations = self
+        self.gramlot_server._database_access = _KajennDatabases(self)
         self._init_operations()
         self._init_uploads()
         self._store_channel = _StoreChannel(self.gramlot_server, self.gramlot_server._invoke, self._store_request)

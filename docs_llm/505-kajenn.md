@@ -395,8 +395,9 @@ for controllers. A failure of the task closes the page (GP-010 §050).
 Block ID: **GP-505-040**.
 
 Page and PageStore expose `db(name=None)` and `async_db(name=None)`. The adapter
-passes these calls to its Kajenn application, using Kajenn's default-database
-selection and named databases unchanged. The result is the backend's own object;
+passes these calls to `get_db(name)` and `get_async_db(name)` of its Kajenn
+application (Kajenn 0.10.3 or later). Kajenn's default-database selection and
+named databases stay unchanged. The result is the backend's own object;
 Gramlot adds no ORM, query translation, automatic commit or database selector.
 An unconfigured database raises Kajenn's error. Hosts without database access
 raise an explicit error from these methods.

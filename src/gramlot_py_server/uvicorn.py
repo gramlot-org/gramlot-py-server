@@ -130,6 +130,8 @@ class Application(_AsgiUploadAdapter):
             relative = path[len(self.mount_path):]
             method = scope.get("method", "GET").upper()
             owner = self.owner_of(headers.get(b"cookie", b"").decode("latin-1"))
+            if relative.startswith("/gramlot/attachment/"):
+                return await self._attachment(relative, method, owner, send)
             if relative == "/gramlot/upload":
                 reply = await self._upload(scope, headers, receive, owner) if method == "POST" else self.refuse("POST")
             else:

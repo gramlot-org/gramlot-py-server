@@ -215,6 +215,10 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
     async def __call__(self, scope, receive, send):
         # Kajenn removes the mount before dispatch. Its routed request would
         # buffer the body, so receive the binary channel directly from ASGI.
+        if scope["type"] == "http" and scope["path"].startswith("/gramlot/attachment/"):
+            headers = {key.lower(): value for key, value in scope["headers"]}
+            owner = self.owner_of(headers.get(b"cookie", b"").decode("latin-1"))
+            return await self._attachment(scope["path"], scope["method"], owner, send)
         if scope["type"] != "http" or scope["path"] != "/gramlot/upload":
             return await super().__call__(scope, receive, send)
         if scope["method"] == "POST":

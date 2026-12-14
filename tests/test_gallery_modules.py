@@ -33,7 +33,7 @@ def test_module_wrappers_keep_companions_and_use_one_theme_payload(tmp_path):
     scripts=[node for node in builder.source.nodes if node.node_tag=='script']
     assert len(scripts)==1
     assert scripts[0].attr['src']=='/gallery/dist/frame.js'
-    assert scripts[0].attr['data_appearance']=='mela'
+    assert scripts[0].attr['data_appearance']=='tonal'
 
     assert not (target / 'push.py').exists()
     assert 'unavailable in this beta' in (target / 'index.py').read_text()

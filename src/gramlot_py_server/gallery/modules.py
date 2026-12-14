@@ -28,7 +28,7 @@ def stage_module(folder, *, pages, assets, prefix, frame_script_url, catalog_fil
              "    def main(self, root):", "        pane = root.main(class_='device-page')",
              f"        pane.h1({catalog['title']!r})",
              "        pane.p('Native examples require the Capacitor application.')",
-             f"        root.script(src={frame_script_url!r}, data_appearance='mela')"]
+             f"        root.script(src={frame_script_url!r}, data_appearance='tonal')"]
     for entry in catalog['entries']:
         page = pages / (entry['path'] + '.py')
         if not page.is_file():
@@ -46,7 +46,7 @@ def stage_module(folder, *, pages, assets, prefix, frame_script_url, catalog_fil
             f'    css = ("/themes/gramlot-base/theme.css", {prefix + "/index.css"!r})\n'
             '    def main(self, root):\n'
             '        super().main(root)\n'
-            f'        root.script(src={frame_script_url!r}, data_appearance="mela")\n'
+            f'        root.script(src={frame_script_url!r}, data_appearance="tonal")\n'
         )), encoding='utf-8')
         logic = page.with_suffix('.js')
         if logic.is_file():

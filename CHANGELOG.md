@@ -7,6 +7,53 @@ in `.github/release-notes/`.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-13
+
+### Breaking changes
+
+- The package requires Gramlot `>=0.6.0,<0.7.0`. Install the 0.6 core together
+  with this release.
+- `POST /gramlot/rpc` answers `200 application/jsonl` with
+  `X-TYTX-Transport: jsonl`: one envelope line, then the `.tytxl` Bag blocks.
+  A client reads the answer with the core `read_answer` / `readAnswer`.
+- The command `gramlot <environment> gallery` is removed from the five adapters,
+  with `add_gallery`, `run_gallery` and `environment_catalogs`. Start the gallery
+  with the command `gramlot-gallery` of gramlot-examples.
+- The extras `kajenn` and `kajenn-asqueel` require Kajenn `>=0.10.3`. The Kajenn
+  adapter selects a database with `get_db(name)` and `get_async_db(name)`.
+- The adapters write and serve the automatic JavaScript file that
+  `Page.js_auto_requires` names: `foo.js` beside `foo.py` by default. The
+  staging of the IDE writes `index.js`. A staged `foo_aux.js` is not the logic
+  of the page.
+
+### Added
+
+- `create_site` and `serve_site` in `uvicorn`, `django`, `flask` and `fastapi`:
+  one process serves several applications, each below its mount.
+- Each adapter is the application of its pages. A page reads it as
+  `self.application` and reads files with `self.storage`. Uvicorn, Django, Flask
+  and FastAPI have the class `Storage`. A Kajenn page uses the storage of the
+  Kajenn server.
+- The adapters serve the optional inspector of the core
+  (`gramlot-tools-inspector.js`).
+- `/gramlot/kajenn-login.js`: when the Kajenn `_auth` application names a login
+  dialog, a `main` call refused with `not_authenticated` opens the dialog and
+  builds the page after the login. A `not_authorized` refusal shows
+  "Access denied" and a Sign out command.
+- The adapters pass the site icon settings to the core file server.
+
+### Changed
+
+- On the page WebSocket channel, `source` calls use HTTP. The other calls use
+  the socket. The socket reads the identity of the user at each RPC call.
+- The Kajenn and Uvicorn adapters serialize the calls of one PageStore, not of
+  all the stores. A closed page waits for its running calls.
+- The extra `postgresql` requires asqueel `>=0.10.2,<0.11`.
+
+### Removed
+
+- The uses of `Page.devices`.
+
 ## [0.5.2] — 2026-12-03
 
 ### Fixed

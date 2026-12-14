@@ -41,7 +41,8 @@ for (const engine of engines.length ? engines : ['chromium']) {
         });
         const page = await context.newPage();
         await page.goto(`http://127.0.0.1:${port}/py/`);
-        // The family is a section title of the navigation: its lessons are always visible.
+        // The family is a section title of the navigation: a click on it shows its lessons.
+        await page.getByText('Kajenn and Asqueel', {exact:true}).click();
         await page.getByRole('treeitem', {name:'Load and save a customer',exact:true}).click();
         const single = page.frameLocator('iframe[src$="/91-kajenn_db/01_customer"]');
         async function status(view, state) {

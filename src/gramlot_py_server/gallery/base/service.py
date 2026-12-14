@@ -1,64 +1,74 @@
-"""Build one native selector service over its dedicated read-only PostgreSQL copy."""
-import atexit
+"""Read-only Invoice model and lazy services of the folder galleries."""
+from contextlib import ExitStack
+from functools import cached_property
+import json
+import os
 from pathlib import Path
-from .copy_dataset import database_name, READ_ONLY
+from threading import RLock
+
+from asqueel import AsqueelDb, SqlDatabaseConfig
+
+from .sales_charts import SalesCharts
+from .sales_geography import SalesGeography
+
+MODEL = Path(__file__).parent / 'asqueel_model' / 'invc'
 
 
-def configure_django():
-    """Configure the Django ORM before importing the concrete models."""
-    import django
-    from secrets import token_urlsafe
-    from django.conf import settings
-    settings.configure(DATABASES={'default':{
-        'ENGINE':'django.db.backends.postgresql', 'NAME':database_name('django'),
-        'OPTIONS':{'options':READ_ONLY}}}, INSTALLED_APPS=[],
-        SECRET_KEY=token_urlsafe(32), ALLOWED_HOSTS=['127.0.0.1','localhost'],
-        MIDDLEWARE=[])
-    django.setup()
+def invoice_model(*, cached=False, catalog_only=False):
+    """Use libpq's database and credentials. Only the cache role needs write access."""
+    database = os.environ['PGDATABASE']
+
+    class Configuration(SqlDatabaseConfig):
+        def main(self, root):
+            options = '-c statement_timeout=120000'
+            if not cached:
+                options += ' -c default_transaction_read_only=on'
+            db = root.db(database, implementation='postgres', conninfo=f"options='{options}'")
+            if cached:
+                db.options().cachedFetch()
+            if not catalog_only:
+                db.packages().package('invc', path=str(MODEL), sqlschema='invc', sqlprefix=False)
+    return Configuration
 
 
-def create_database(backend):
-    name = database_name(backend)
-    if backend == 'asqueel':
-        from asqueel import AsqueelDb, SqlDatabaseConfig
-        from gramlot_py_server.db.asqueel import AsqueelSelect
-        class DatabaseConfiguration(SqlDatabaseConfig):
-            def main(self, root):
-                db = root.db(name, implementation='postgres',
-                    conninfo=f"dbname={name} options='{READ_ONLY}'")
-                db.packages().package('invc', path=str(Path(__file__).parent/'asqueel_model/invc'),
-                                      sqlschema='invc', sqlprefix=False)
-        shared = AsqueelDb(DatabaseConfiguration)
-        with shared.open() as mydb:
-            if mydb.execute('SHOW transaction_read_only').fetchone()[0] != 'on':
-                raise RuntimeError('Read-only connection required')
-        atexit.register(shared.close)
-        selectors = AsqueelSelect(shared).register('customers', 'invc.customer', identifier='id',
-            caption='account_name', columns=('suburb','state'), order_by=('account_name','id'))
-        return selectors.register('states', 'invc.state', identifier='code', caption='name',
-                                  columns=('code',), order_by=('name',))
-    if backend == 'sqlalchemy':
-        from sqlalchemy import create_engine, text, select
-        from gramlot_py_server.db.sqlalchemy import SQLAlchemySelect
-        from .sqlalchemy_model import customer, state
-        engine = create_engine(f'postgresql+psycopg:///{name}', connect_args={'options':READ_ONLY})
-        with engine.connect() as connection:
-            if connection.execute(text('SHOW transaction_read_only')).scalar() != 'on':
-                raise RuntimeError('Read-only connection required')
-        atexit.register(engine.dispose)
-        customers = select(customer, state.c.name.label('state_name')).select_from(
-            customer.outerjoin(state, customer.c.state == state.c.code)).subquery()
-        return SQLAlchemySelect(engine).register('customers', customers, identifier='id',
-            caption='account_name', columns=('suburb','state','state_name'), order_by=('account_name','id'))
-    from django.db import connection, connections
-    from django.db.models import F
-    from gramlot_py_server.db.django import DjangoSelect
-    from .django_model import Customer
-    with connection.cursor() as cursor:
-        cursor.execute('SHOW transaction_read_only')
-        if cursor.fetchone()[0] != 'on':
-            raise RuntimeError('Read-only connection required')
-    atexit.register(connections.close_all)
-    return DjangoSelect().register('customers', Customer, identifier='id', caption='account_name',
-        columns=('suburb','state','state_name'), order_by=('account_name','id'),
-        annotations={'state_name': F('state__name')})
+def create_database(*, cached=False, catalog_only=False):
+    return AsqueelDb(invoice_model(cached=cached, catalog_only=catalog_only))
+
+
+class InvoiceServices:
+    """One application owns the report and cache connections and closes them on removal."""
+
+    cache_threshold = 100
+
+    def __init__(self, chart_data):
+        self.chart_data = Path(chart_data)
+        self._databases = {}
+        self._lock = RLock()
+
+    def _database(self, cached=False):
+        with self._lock:
+            if cached not in self._databases:
+                self._databases[cached] = create_database(cached=cached)
+            return self._databases[cached]
+
+    @property
+    def cached_database(self):
+        return self._database(cached=True)
+
+    @cached_property
+    def report_geojson(self):
+        return json.loads((self.chart_data / "states.geojson").read_text(encoding="utf-8"))
+
+    @cached_property
+    def sales_charts(self):
+        return SalesCharts(self._database())
+
+    @cached_property
+    def geography(self):
+        return SalesGeography(self._database(), self.report_geojson, self.chart_data / "sal")
+
+    def close(self):
+        with self._lock, ExitStack() as cleanup:
+            for database in self._databases.values():
+                cleanup.callback(database.close)
+            self._databases.clear()

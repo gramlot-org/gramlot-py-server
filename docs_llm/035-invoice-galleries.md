@@ -1,164 +1,93 @@
-# 035 · Base database gallery
+# 035 · Invoice lessons in Asqueel and Chart
 
 Document ID: **GP-035**.
-
-> Local integration candidate. These changes are not a published release.
 
 <a id="gp-035-005"></a>
 ## 005 · Responsibilities
 
 Block ID: **GP-035-005**.
 
-Base pages, catalog and dataset specification belong to
-gramlot-examples. This package supplies native Asqueel, SQLAlchemy and Django
-providers, models and launchers. Core supplies the selector widgets and endpoint
-contract; it does not import an ORM. The Base gallery uses the current shared HTTP
-adapters and gallery staging, including collection caching and PageStore exports.
-Only the collections declared by each page are activated.
-
-The provider's register/select contract is separate from host database lifecycle
-management. Applications own the shared database/engine; each request owns its
-session/connection. Django runs synchronous page/ORM methods through the existing
-thread-sensitive invocation seam. It does not disable Django async-safety checks.
+The examples site owns the lesson folders and menu. Asqueel contains families
+81, 82, 84, 87, 88 and 89. Chart contains family 85. The adapter provides
+the Invoice model and report services. Kajenn and kajenn-db manage the
+database of each page call.
 
 <a id="gp-035-010"></a>
 ## 010 · Install the local candidate
 
 Block ID: **GP-035-010**.
 
-Build the matching core and examples browser assets first, then wheels for core,
-examples and this package. Install those three local wheels into one fresh Python
-environment. Install the adapter extras kajenn, uvicorn, django, gallery and
-postgresql there. Do not use old editable checkouts as a substitute for package
-qualification. No package is published by this procedure.
-
-First-party dependencies are refreshed without pins. PostgreSQL uses normal
-libpq environment/service configuration; do not put credentials in these files.
-The postgresql extra supplies the three ORMs/drivers used by this local trial.
-It is not a core dependency or a claim of equivalent behavior across all engines.
+Use matching core, examples, adapter, Kajenn and kajenn-db checkouts with
+the adapter extras `gallery,kajenn-asqueel,postgresql`. Build the browser
+assets before opening the site.
 
 <a id="gp-035-015"></a>
-## 015 · Prepare and verify Base data
+## 015 · Prepare and verify Invoice data
 
 Block ID: **GP-035-015**.
 
-The Base source test_invoice_pg_xl remains database-enforced read-only. Base retains all
-rows but only 21 physical columns across state, customer, invoice, product and
-invoice_row. Its fixed specification is gramlot_examples/base/model.json.
-
-For a missing copy only, run the following with the selected backend (asqueel,
-sqlalchemy or django):
+Set `PGDATABASE` to a prepared Invoice database and configure the remaining
+libpq variables outside source control. The model uses schema `invc`.
+Use a role limited to the data intended for the gallery. To verify the model,
+related state names and the grid against read-only SQL, run
 
 ```sh
-python -m gramlot_py_server.gallery.base.copy_dataset --backend asqueel
+python -m gramlot_py_server.gallery.base.verify
+python scripts/verify_invoice_grid.py
 ```
-
-This creates only gramlot_base_asqueel, gramlot_base_sqlalchemy or
-gramlot_base_django. It refuses an existing target and never drops a database.
-The source is read in one repeatable snapshot. Selected values stream directly
-between connections; no record dumps are written. Counts, ordered value digests
-and foreign-key relations are checked before committing the copy.
-
-For existing copies, use only verification:
-
-```sh
-python -m gramlot_py_server.gallery.base.copy_dataset --backend asqueel --verify-only
-python -m gramlot_py_server.gallery.base.verify --backend asqueel
-```
-
-Repeat for sqlalchemy and django. All runtime connections are read-only too.
 
 <a id="gp-035-020"></a>
 ## 020 · Open the galleries
 
 Block ID: **GP-035-020**.
 
-Run each command in its own terminal in the installed environment:
-
-```sh
-python -m gramlot_py_server.gallery.base --backend asqueel --port 61401
-python -m gramlot_py_server.gallery.base --backend sqlalchemy --port 61402
-python -m gramlot_py_server.gallery.base --backend django --port 61403
-```
-
-Open the corresponding localhost port. Base adds its customer lesson to the
-ordinary gallery. Open the lesson
-in the existing gallery shell with Example, Explanation and Code tabs.
-The launchers bind to loopback; Remote Edit is disabled. They do not deploy a site.
-
-Base uses Kajenn/Asqueel, Uvicorn/SQLAlchemy or Django/Django ORM respectively.
-No PYTHONPATH override to another checkout is needed.
+Set `GRAMLOT_GALLERY_SHARED` to the directory containing `chart-data`
+and run `python -m gramlot_examples.site --server kajenn`. The host checks
+page requirements before offering a lesson. Without `PGDATABASE`, the site
+can still serve lessons that use fixtures.
 
 <a id="gp-035-025"></a>
 ## 025 · Coverage and limits
 
 Block ID: **GP-035-025**.
 
-The three Base copies contain 8 states, 3,200 customers, 60,179 invoices,
-1,695 products and 410,429 invoice rows. Local integration checks compare all values
-and four relations, all three native models and 17 selector cases per provider.
-They also compare every customer/state projection against an independent LEFT JOIN.
-
-The Application/Invoice launcher and complete application model are excluded
-from this candidate by the owner's 2026-10-29 scope correction. They remain on
-`codex/invoice-local-preserved-20261029` for later work. The existing source database
-is only used to prepare or verify the dedicated Base copies; its complete model
-is not required by this release.
-
-Unit/adapter tests, real database checks and browser
-checks are distinct evidence; none alone constitutes full legacy parity.
+The Invoice lessons use Asqueel. SQLAlchemy and Django also support the
+base selector contract through kajenn-db. Neither supplies Asqueel tables.
+The host owns the model and database privileges. Keep cached selection on
+a database configured for its cache writes. Ordinary Invoice queries and
+sales reports use read-only transactions.
 
 <a id="gp-035-030"></a>
 ## 030 · State-name projections
 
 Block ID: **GP-035-030**.
 
-Base uses one Python page. The runner supplies provider-specific selector_parameters:
-Asqueel requests @state.name; SQLAlchemy uses an outer-join state_name projection;
-Django uses a native F('state__name') annotation. Null related values are retained.
-There is no per-row lookup. No additional physical column is copied.
+Use `invc.state` and `invc.customer` as table names. Their default caption
+fields are `name` and `account_name`. A state selector can explicitly
+display `code` instead.
 
 <a id="gp-035-035"></a>
 ## 035 · Auxiliary fields and templates
 
 Block ID: **GP-035-035**.
 
-With Asqueel, auxColumns='@state.name' resolves directly through the model on each
-request. It needs neither an aliasColumn nor registration of each auxiliary field.
-The compiled result name is _state_name, so selected__state_name='.state_name'
-writes it into the page Data. Invalid model paths remain errors. SQL expressions
-from the client are refused. Other providers accept their explicitly exposed
-native projections; Gramlot does not translate a common relation language.
-
-Responses retain rows, identifier and caption. auxColumns adds ordered columns
-and headers. Template placeholders such as {display_name} and {_state_name} are
-literal record text inside sanitized HTML; placeholders in attributes are refused.
-Template presentation takes precedence over the auxiliary-column layout. Selected
-fields and template fields are requested automatically. dbComboBox keeps free text
-until explicit suggestion navigation/selection; dbSelect stores a record identity.
-
+The customer selector requests the state name with
+`auxColumns="@state.name"`. Asqueel follows the model relation. The
+result retains the original projection key.
 
 <a id="gp-035-060"></a>
-## 060 · State-dependent selectors (local trial)
+## 060 · State-dependent selectors
 
 Block ID: **GP-035-060**.
 
-The Asqueel Base runner registers states (code/name) alongside customers and adds
-base/asqueel-catalog.json. Its State and customer lesson uses direct legacy
-condition and condition_* bindings, with an optional weakCondition preference.
-The other runners retain the shared catalog and reject these Asqueel-only options.
-Values are bound through native Asqueel sqlparams; server-owned parameters and
-selector_ bindings cannot be replaced. Hard-ineligible identity recovery keeps the
-registered server predicate and returns the caption with the legacy errors text.
-This local trial does not establish authorization for arbitrary client expressions;
-public endpoint security review remains separate from normal-flow qualification.
-
-Provider regressions and the read-only PostgreSQL/browser State → Customer trial
-passed on 2026-10-29. No public deployment or candidate artifact replacement.
-
+Family 81 binds a state to the customer filter. The portable `DbPage`
+endpoint takes a search string or a selected identifier, validates the filter
+and calls the database with structured conditions.
 
 <a id="gp-035-040"></a>
 ## 040 · XL Base refresh — 2026-10-29
+
+> **Historical record.** The following experiment used the former gallery runner.
 
 Block ID: **GP-035-040**.
 
@@ -180,6 +109,8 @@ and session release. Neither includes serialization, transfer or client renderin
 
 <a id="gp-035-045"></a>
 ## 045 · Isolated JSON/JSONL comparison — 2026-10-29
+
+> **Historical record.** The following experiment used the former gallery runner.
 
 Block ID: **GP-035-045**.
 
@@ -209,6 +140,8 @@ are recorded in core GC-375; they are observations, not a release performance SL
 <a id="gp-035-050"></a>
 ## 050 · Complete WebSocket comparison — 2026-10-29
 
+> **Historical record.** The following experiment used the former gallery runner.
+
 Block ID: **GP-035-050**.
 
 > Historical record: complete-response comparisons retired on 2026-10-30; JSONL is selected for resident invoice loading.
@@ -227,6 +160,8 @@ are application-path measurements, not isolated wire-protocol benchmarks.
 
 <a id="gp-035-065"></a>
 ## 065 · Asqueel cached selection — local optional experiment
+
+> **Historical record.** The following experiment used the former gallery runner.
 
 Block ID: **GP-035-065**.
 
@@ -276,6 +211,8 @@ sort, switching to resident mode, cleanup and actual-count threshold selection.
 
 <a id="gp-035-070"></a>
 ## 070 · JSONL resident invoice loading — 2026-10-30
+
+> **Historical record.** The following experiment used the former gallery runner.
 
 Block ID: **GP-035-070**.
 
@@ -340,6 +277,8 @@ measure configuration, filtering, schema changes and reload recovery remain.
 <a id="gp-035-075"></a>
 ## 075 · Streaming chart qualification — 2026-11-05
 
+> **Historical record.** The following experiment used the former gallery runner.
+
 Block ID: **GP-035-075**.
 
 The chart_reports launcher also stages the canonical examples page and browser
@@ -360,24 +299,12 @@ Observed timer rates in the local run: 2 Hz in both browsers; at a requested 60 
 not performance guarantees. The existing report qualification remains separate.
 
 <a id="gp-035-080"></a>
-## 080 · Original chart reports inside the gallery
+## 080 · Chart reports
 
 Block ID: **GP-035-080**.
 
-Add `--gallery` to the chart report launcher to expose the common Charts lessons
-and seven original reports through Example, Explanation and Code tabs:
-
-```sh
-python -m gramlot_py_server.gallery.base.chart_reports --gallery \
-  --geojson /path/to/australia-states.geojson \
-  --localities /path/to/sal --port 8901
-```
-
-Both geography sources are required in gallery mode. The existing SalesCharts
-and SalesGeography providers perform the live queries; no replacement dataset
-is injected. Attribute/value rows and monthly snapshots remain explicitly
-labelled prepared fixtures. The streaming example generates its signal locally.
-The standalone report URLs remain available when `--gallery` is omitted.
-Gallery metadata and lessons live beside the original pages in gramlot-examples.
-This launcher requires the configured Asqueel demonstration database and is not
-an offline/serverless export of the live reports.
+`InvoiceServices` opens report connections on first use and closes them
+on application removal. Supply `chart-data/states.geojson` with the eight
+Australian state and territory names and localities in `chart-data/sal`.
+The site supplies the shared services to Chart lessons. The lessons retain
+their own endpoints and stores.

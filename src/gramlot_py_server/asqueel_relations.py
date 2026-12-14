@@ -61,7 +61,7 @@ class AsqueelRelations:
         steps = path.split('.') if path else []
         if any(not step for step in steps):
             raise ValueError('Invalid relation path')
-        model = self.async_db(self.relation_database).model
+        model = (self.async_db if self.relation_database is None else self.get_async_db(self.relation_database)).model
         root_table = model.table(table)
         current_table = root_table
         current = root_table.newRelationResolver(cacheTime=-1)()

@@ -72,12 +72,12 @@ class Page(BasePage):
     def main(self, root): root.h1('Database customer')
     @endpoint
     def read(self, database=None):
-        db = self.db(database)
-        assert db is self.db(database)
+        db = self.get_db(database)
+        assert db is self.get_db(database)
         return query(db, 'SELECT name FROM customer WHERE id=1').fetchone()[0]
     @endpoint
     def write(self, fail=False):
-        db = self.db()
+        db = self.db
         {"db.set_autocommit(False)" if backend == "django" else ""}
         query(db, "UPDATE customer SET name='Grace' WHERE id=1")
         if fail: raise ValueError('rollback requested')
@@ -85,7 +85,7 @@ class Page(BasePage):
         return 'saved'
     @endpoint
     async def read_async(self, wait=False):
-        db = self.async_db()
+        db = self.async_db
         sql = 'SELECT name FROM customer WHERE id=1'
         result = {async_statement}
         value = {async_read}
@@ -100,7 +100,7 @@ class PageStore(BaseStore):
         if key: self.load(node)
     def load(self, node, fail=False):
         self.data.set_item('customer.status', 'loading')
-        db = self.db()
+        db = self.db
         value = {"db.table('app.customer').query(where='$id=:pkey', pkey=1).fetchRecord()['name']" if backend == 'asqueel' else "query(db, 'SELECT name FROM customer WHERE id=1').fetchone()[0]"}
         if fail:
             {"db.set_autocommit(False)" if backend == "django" else ""}

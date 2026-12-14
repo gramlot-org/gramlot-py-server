@@ -757,3 +757,26 @@ Block ID: **GP-910-115**.
 The Australian geography page now initializes readable name/value labels and Revenue as the selected column measure. The shared configurator offers labels (none/name/value/name+value), 2D graduated colors and ECharts-only “3D bars on map”. More measures can be selected with existing measure controls; colors remain configurable. All 3D measures share a height scale. “From zero” and “Data range” choose the baseline explicitly; data range is labelled as truncated. No page renderer or custom input implementation was added. Numeric tooltips retain source values; grey areas have no matched sales. Matching and SQL totals are unchanged.
 
 Chromium/WebKit qualification passed for the two map engines, numeric labels/zoom, grouped 3D columns, scale selection and return to 2D. The host script `verify_sales_map_values.mjs PLAYWRIGHT_ENTRY HOST_URL OUTPUT_DIR` reproduces these checks and saves screenshots. Local preview remains `/australian_geography`. No publication.
+
+
+<a id="gp-910-120"></a>
+## 120 · Page services and folder galleries — 2026-12-14
+
+Block ID: **GP-910-120**.
+
+The owner included core issue 267 and the fifteen lessons in the development
+candidate. GC-000 §11.157 governs the adapter contract. Earlier gallery staging
+and selector-provider qualifications above are historical records.
+
+The five adapters exercise page eligibility. The Kajenn HTTP suite runs
+selectors against Asqueel on SQLite with and without a mount prefix.
+Storage tests exercise the asynchronous file handle on local and site mounts.
+Chromium verified the customer trial with a temporary SQLite database,
+validation, rollback, nested frames and descendant windows. Each top-level
+visit opens one physical WebSocket.
+
+Against the local Invoice XL data, read-only checks covered the five model
+tables, relation projection, exact lookup and the four text operators. The
+grid matched independent SQL for the supported sizes through 100,000 rows.
+The writable PostgreSQL cache trial requires a separately prepared database.
+No public deployment was tested.

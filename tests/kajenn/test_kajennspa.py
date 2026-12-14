@@ -364,6 +364,13 @@ class _NamedSession:
 
 
 class _NamedHandler(DbHandlerBase):
+    def page_db(self, native):
+        return native
+
+    def async_page_db(self, native):
+        return self.async_view(native)
+
+
     """A Kajenn database handler that gives each call a ``_NamedSession``."""
 
     terminals = ("fetch",)
@@ -391,12 +398,12 @@ async def test_page_and_store_select_kajenn_databases_by_name(tmp_path, with_def
     try:
         page = Page(application=app)
         store = PageStore()
-        store._database_access = dispatcher.gramlot_server._database_access
+        store._application = lambda: dispatcher.gramlot_server.application
         names = [None, "reports"] if with_default else ["reports"]
         for host in (page, store):
             for name in names:
-                assert host.db(name).fetch() == (name or "default")
-                assert await host.async_db(name).fetch() == (name or "default")
+                assert host.get_db(name).fetch() == (name or "default")
+                assert await host.get_async_db(name).fetch() == (name or "default")
     finally:
         await call.run_cleanups()
         server.requests.unregister(call)

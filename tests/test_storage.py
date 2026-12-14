@@ -56,3 +56,33 @@ def test_add_mount_refuses_a_protocol_that_is_not_local(storage):
 def test_add_mount_replaces_a_mount_with_the_same_name(storage, tmp_path):
     storage.add_mount({"name": "lessons", "protocol": "local", "base_path": str(tmp_path)})
     assert storage.node("lessons:outside.md").read_text() == "outside"
+
+
+@pytest.mark.parametrize("site", [False, True])
+def test_node_async_open(storage, site):
+    import asyncio
+    if site:
+        from genro_storage import StorageManager
+        from gramlot_py_server.storage import SiteStorage
+        root = str(storage.mounts["lessons"])
+        storage = SiteStorage(StorageManager())
+        storage.add_mount({"name": "lessons", "protocol": "local", "base_path": root})
+    assert all(storage.capabilities["base"].values())
+    assert storage.capabilities["extended"]["versions"] is site
+
+    async def copy():
+        node = storage.node("lessons:notes/first.md")
+        source = await node.async_open("rb")
+        try:
+            data = await source.read(5)
+            assert data == b"first"
+        finally:
+            await source.close()
+        target = await node.async_open("wb")
+        try:
+            await target.write(data)
+        finally:
+            await target.close()
+
+    asyncio.run(copy())
+    assert storage.node("lessons:notes/first.md").read_bytes() == b"first"

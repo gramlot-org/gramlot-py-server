@@ -204,13 +204,15 @@ verified dynamic module files and load only on first use on HTTP hosts.
 
 Block ID: **GP-010-045**.
 
-`checkBoxText(dbtable=..., popup=True)` uses the configured `DatabaseSelectors`
-service. The request contains `_querystring=""` and `limit=None`: SQLAlchemy,
-Django and Asqueel providers return the complete eligible list, preserving their
-registered tables, fields, filters and ordering. An ordinary `dbSelect` continues
-to request a positive limit. SQL `condition` remains Asqueel-only.
+Use `from gramlot.db import DbPage` for a page with database selectors.
+`checkBoxText(table="invc.state", popup=True)` uses its `dbSelect` endpoint
+with `select_qs=""` and `limit=None` to return the complete eligible list.
+A search from `dbSelect` uses a positive limit. Selection by key sends
+`select_id`. The table belongs to the configured model. A widget may override
+its caption with `caption_field`. The page uses the host's database and
+declares the required operations through its base class.
 
-For `checkBoxText(method=...)`, the application endpoint returns the complete
+For `checkBoxText(select_method=...)`, the application endpoint returns the complete
 `{rows, identifier, caption}` response. There is no search or paging in this
 component. Use bounded option sets, rather than loading an unrestricted large
 table. Missing selected codes remain in Data when the option list changes.

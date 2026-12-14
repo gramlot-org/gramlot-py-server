@@ -197,7 +197,7 @@ disabled root answers 404; unsupported methods answer 405. Child pages do not
 advertise a manifest. The default icon path and launch/scope URLs include the
 mount prefix. Manifest content is public metadata.
 
-The gallery of `gramlot-examples` supplies its icon asset: the `assets` that `stage` returns include it. Other applications
+Map the gallery icon in the assets of its application. Other applications
 can extend core `IndexPage` for the same navigation, iframe tabs and configurable frame regions: [authoring guide](https://github.com/gramlot-org/gramlot/blob/main/docs/public/095-writing-pages.md#gc-095-110).
 Use HTTPS or localhost to install; the server must remain running afterward.
 Safari on macOS Sonoma or later uses File → Add to Dock. No offline cache is added.

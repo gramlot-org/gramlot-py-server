@@ -126,15 +126,14 @@ becomes the message that names the extra. Each verb sets `run` on its parser.
 - `scaffold.py`: `add_new` and `new_project`. The project is the copy of
   `templates/<environment>/` and `templates/pages/`, the README quick start;
   `tests/test_readme.py` compares them.
-- `gallery/__init__.py`: `stage` and `stage_tools`. It adds no verb. `stage`
-  writes the pages of GE-010 section 025 of `gramlot-examples` into the folder of
-  the caller and returns the `assets` of `build_gallery` with each logic module as
-  JavaScript. `tests/test_gallery.py` checks it.
+- `gallery/base/service.py` supplies the Invoice model and lazy services.
+  The examples site serves its page folders directly. Each application
+  owns its assets, lesson sources and navigation.
 - `serve(pages, *, host, port, **options)` in each adapter module runs the
   server of the framework: `uvicorn.run`, `Flask.run`, Django `runserver` with a
   `ROOT_URLCONF` object (`_URLconf`: Django caches the resolver by it, so it
   must be hashable), Kajenn `AsgiServer.serve` with a site declared in code.
-  `scripts/serve_adapter.py` and the scripts of `gallery/base/` use it.
+  `scripts/serve_adapter.py` uses it.
 
 `uvicorn.py` and `fastapi.py` import Uvicorn inside `serve`, so
 `gramlot_py_server.uvicorn` still imports no framework and FastAPI without

@@ -1,135 +1,34 @@
-"""Real SQLite queries for the explicitly configured Asqueel selector provider."""
-from unittest.mock import Mock
+"""Through the actual Kajenn handler and the shared Gramlot DbPage."""
 import re
-import json
-from importlib.resources import files
-from pathlib import Path
 
 import httpx
 import pytest
 from kajenn_support import running_kajenn
 from kajenn import AsgiServer
 from kajenn.config.templates import DefaultConfiguration
+from kajenn_db.asqueel import AsqueelDbHandler
 
-from gramlot_py_server.db.asqueel import AsqueelSelect
-from selector_fixture import create_database, selection_provider
+from selector_fixture import create_database
 from gramlot_py_server.kajenn import Application
 from rpc_checks import RPC_HEADERS, envelope, server_message
 
 
-@pytest.fixture
-def provider(tmp_path):
-    shared = create_database(tmp_path / "selectors.sqlite")
-    yield selection_provider(shared), shared
-    shared.close()
+@pytest.mark.parametrize("mount", ["", "mounted"])
+async def test_kajenn_data_rpc_uses_real_asqueel_database(tmp_path, mount):
+    recipe = create_database(tmp_path / "customers.sqlite")
+    (tmp_path / "index.py").write_text("""from gramlot_py_server.db.asqueel import AsqueelPage
 
-
-def test_prefix_fallback_zero_and_projection(provider):
-    db, _ = provider
-    assert db.select(dbtable="customers", _querystring="b", hiddenColumns="city")["rows"] == [
-        {"id": 3, "name": "Elena Bianchi", "city": "Trento"}]
-    assert [r["id"] for r in db.select(dbtable="customers", _querystring="a")["rows"]] == [0]
-    assert db.select(dbtable="customers", _id=0)["rows"][0]["name"] == "Ada Rossi"
-    assert db.select(dbtable="customers", _querystring="rossi", limit=1)["rows"][0]["id"] == 0
-    assert db.select(dbtable="customers", _querystring="", order_by="-id", limit=1)["rows"][0]["id"] == 6
-
-
-def test_hard_condition_and_filter_apply_to_every_stage_and_lookup(provider):
-    db, _ = provider
-    assert db.select(dbtable="customers", _id=9)["rows"] == []
-    assert db.select(dbtable="customers", _querystring="Bruno")["rows"] == []
-    assert db.select(dbtable="customers", _id=0, city="Roma")["rows"] == []
-    assert db.select(dbtable="customers", _querystring="bianchi", city="Roma")["rows"] == []
-    assert db.select(dbtable="customers", _querystring="mario", city="Firenze")["rows"] == [
-        {"id": 5, "name": "Mario Rossi"}]
-
-
-def test_literal_case_sensitive_null_and_database_changes(provider):
-    db, shared = provider
-    with shared.open() as mydb:
-        mydb.table("demo.customer").insert({"id": 11, "name": "100%_literal\\path", "city": None, "active": 1})
-        mydb.commit()
-    assert db.select(dbtable="customers", _querystring="%_literal\\path")["rows"][0]["id"] == 11
-    assert db.select(dbtable="customers", _querystring="' OR 1=1 --")["rows"] == []
-    assert db.select(dbtable="customers", _querystring="ada", ignoreCase=False)["rows"] == []
-    assert db.select(dbtable="customers", _querystring="ADA", ignoreCase=True)["rows"][0]["id"] == 0
-    assert db.select(dbtable="customers", _querystring="", city=None)["rows"][0]["id"] == 11
-    with shared.open() as mydb:
-        mydb.table("demo.customer").sql_update({"id": 3, "name": "Elena Verdi"})
-        mydb.commit()
-    assert db.select(dbtable="customers", _querystring="bianchi")["rows"] == []
-    assert db.select(dbtable="customers", _querystring="verdi")["rows"][0]["id"] == 3
-
-
-def test_model_formula_caption_and_independent_search_fields(provider):
-    _, shared = provider
-    db = AsqueelSelect(shared).register("people", "demo.customer", identifier="id",
-        caption="display", search=("name", "city"), columns=("name", "city"))
-    assert db.select(dbtable="people", _querystring="trento")["rows"] == [
-        {"id": 3, "display": "Elena Bianchi (Trento)"}]
-
-
-@pytest.mark.parametrize("parameters", [
-    {"dbtable": "unknown", "_querystring": ""}, {"_id": "0"}, {"_id": True},
-    {"_id": 2**54}, {"_id": None}, {"_querystring": 42}, {}, {"_id": 0, "_querystring": ""},
-    {"_querystring": "", "columns": "secret"}, {"_querystring": "", "hiddenColumns": "secret"},
-    {"_querystring": "", "order_by": "name; DROP TABLE customer"},
-    {"_querystring": "", "limit": 0}, {"_querystring": "", "limit": True},
-    {"_querystring": "", "ignoreCase": "false"}, {"_querystring": "", "where": "1=1"},
-    {"_querystring": "", "sqlparams": {"enabled": 0}}, {"_querystring": "", "active": 0},
-])
-def test_invalid_or_unexposed_requests_are_refused(provider, parameters):
-    db, _ = provider
-    with pytest.raises((TypeError, ValueError)):
-        db.select(**{"dbtable": "customers", **parameters})
-
-
-def test_context_db_closes_on_success_and_query_failure(provider, monkeypatch):
-    db, shared = provider
-    original = shared.open
-    exited = []
-
-    def open_db():
-        opened = Mock(wraps=original())
-        exited.append(opened)
-        return opened
-
-    monkeypatch.setattr(shared, "open", open_db)
-    db.select(dbtable="customers", _id=0)
-    assert len(exited) == 1
-    broken = AsqueelSelect(shared).register("broken", "demo.customer", identifier="id", caption="name",
-                                          where="missing_column = 1")
-    count = len(exited)
-    with pytest.raises(Exception):
-        broken.select(dbtable="broken", _querystring="Ada")
-    assert len(exited) == count + 1
-    for opened in exited:
-        opened.close.assert_called_once_with()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mount", ["", "py"])
-async def test_kajenn_data_rpc_uses_real_asqueel_database(tmp_path, mount, provider, monkeypatch):
-    import selector_fixture
-    monkeypatch.setattr(selector_fixture, "database", provider[0], raising=False)
-    (tmp_path / "index.py").write_text("""from gramlot import Page as BasePage
-from gramlot.db import DatabaseSelectors
-from gramlot.collections.inputs import mygramlot as inputs
-from selector_fixture import database
-
-class Page(DatabaseSelectors, BasePage):
-    gramlots = [inputs]
-    database = database
+class Page(AsqueelPage):
     def main(self, root):
-        root.dbSelect(value='^.customer', dbtable='customers')
+        root.dbSelect(value='^.customer', table='demo.customer')
 """)
-    from gramlot.collections.inputs import mygramlot as inputs
     prefix = f"/{mount}" if mount else ""
 
     class Site(DefaultConfiguration):
         def applications_section(self, cfg):
+            cfg.databases(handler_class=AsqueelDbHandler).database(code='default', source=recipe)
             cfg.applications().application(code="pages", mount=mount, app_class=Application,
-                                           pages=tmp_path, collections=[inputs]).request(body="raw")
+                                           pages=tmp_path).request(body="raw")
 
     server = AsgiServer(config=Site)
     transport = httpx.ASGITransport(app=server, raise_app_exceptions=False)
@@ -142,67 +41,21 @@ class Page(DatabaseSelectors, BasePage):
 
         async def select(**parameters):
             response = await client.post("/gramlot/rpc", headers=RPC_HEADERS,
-                content=envelope(page_id, "dbSelect", {"dbtable": "customers", **parameters}, content_type="data"))
+                content=envelope(page_id, "dbSelect", {"table": "demo.customer", **parameters}, content_type="data"))
             assert response.status_code == 200
             return server_message(response.text)
 
-        result = await select(_querystring="b", hiddenColumns="city")
-        assert "error" not in result, result
-        assert result["value"]["rows"] == [{"id": 3, "name": "Elena Bianchi", "city": "Trento"}]
-        assert (await select(_id=0))["value"]["rows"][0]["id"] == 0
-        caption = await select(_id=0, caption_field='city')
-        assert caption['value'] == {'rows':[{'id':0,'city':'Torino'}], 'identifier':'id', 'caption':'city'}
-        assert (await select(_querystring='Tor', caption_field='city'))['value']['rows'] == [{'id':0,'city':'Torino'}]
-        assert 'error' in await select(_id=0, caption_field='secret')
-        assert (await select(_id=9))["value"]["rows"] == []
-        assert "error" in await select(_querystring="", hiddenColumns="secret")
-        auxiliary = await select(_id=0, auxColumns='active', hiddenColumns='active')
-        assert auxiliary['value']['rows'][0]['active'] == 1
-        assert auxiliary['value']['columns'] == ['name', 'active']
-        invalid = await select(_querystring='', auxColumns='missing_column')
-        assert 'error' in invalid and 'value' not in invalid
+        first = await select(select_id=0)
+        assert first['value']['rows'] == [{'id':0, 'name':'Ada Rossi'}]
+        result = await select(select_qs="mario", hiddenColumns="city")
+        assert [row["city"] for row in result["value"]["rows"]] == ["Roma", "Firenze"]
+        result = await select(select_qs="bianchi")
+        assert result["value"]["rows"] == [{"id":3, "name":"Elena Bianchi"}]
+        assert (await select(select_id=0, caption_field="city"))["value"]["caption"] == "city"
+        result = await select(select_qs="", condition="$active=:flag", flag=1, limit=None)
+        assert len(result["value"]["rows"]) == 6
+        assert 'error' in await select(select_qs='', auxColumns='missing_column')
         async with httpx.AsyncClient(transport=transport, base_url="http://test" + prefix) as stranger:
             response = await stranger.post("/gramlot/rpc", headers=RPC_HEADERS,
-                content=envelope(page_id, "dbSelect", {"dbtable": "customers", "_id": 0}, content_type="data"))
+                content=envelope(page_id, "dbSelect", {"table": "demo.customer", "select_id": 0}, content_type="data"))
             assert "error" in server_message(response.text)
-
-
-def test_legacy_condition_lookup_and_both_weak_forms(provider):
-    db, _ = provider
-    def query(**kw):
-        return db.select(dbtable='customers', condition='$city=:city', city='Torino', **kw)
-    assert [r['id'] for r in query(_querystring='')['rows']] == [0]
-    invalid=query(_id=3)
-    assert invalid['rows'][0]['name']=='Elena Bianchi'
-    assert invalid['errors']=='Current value does not fit condition.'
-    assert 'errors' not in query(_id=0)
-    assert query(_id=99)['rows']==[]
-    assert query(_id=9)['rows']==[]  # server active policy also applies to recovery
-    assert query(_querystring='Elena')['rows']==[]
-    assert query(_querystring='Elena',weakCondition=True)['rows'][0]['id']==3
-    assert 'errors' not in query(_id=3,weakCondition=True)
-    # A string weak condition is relaxed, never the original condition.
-    result=query(_querystring='',weakCondition='$name=:name',name='Nobody')
-    assert [r['id'] for r in result['rows']]==[0]
-    assert query(_querystring='Elena',weakCondition='$name=:name',name='Nobody')['rows']==[]
-    assert query(_querystring='Bruno',weakCondition=True)['rows']==[]
-
-
-def test_condition_binding_and_retry_does_not_fill_partial_results(provider):
-    db, _ = provider
-    result=db.select(dbtable='customers',_querystring='',condition='$city=:city',city='Torino',weakCondition=True)
-    assert [r['id'] for r in result['rows']]==[0]
-    assert db.select(dbtable='customers',_querystring='',condition='$city=:city',city="' OR 1=1 --")['rows']==[]
-    with pytest.raises(ValueError,match='server-owned'):
-        db.select(dbtable='customers',_querystring='',condition='$city=:city',city='Torino',enabled=0)
-    with pytest.raises(ValueError,match='server-owned'):
-        db.select(dbtable='customers',_querystring='',condition='$city=:city',city='Torino',selector_id=9)
-
-
-def test_complete_checkbox_option_list_keeps_filters(provider):
-    db, _ = provider
-    complete = db.select(dbtable="customers", _querystring="", limit=None)
-    assert len(complete["rows"]) > 1
-    assert len(db.select(dbtable="customers", _querystring="", limit=1)["rows"]) == 1
-    assert all(row["id"] != 9 for row in complete["rows"])
-    assert len(db.select(dbtable="customers", _querystring="", limit=None, city="Firenze")["rows"]) == 1

@@ -40,20 +40,18 @@ for (const engine of engines.length ? engines : ['chromium']) {
             page.on('pageerror', error => errors.push(error.message));
         });
         const page = await context.newPage();
-        await page.goto(`http://127.0.0.1:${port}/py/`);
-        // The family is a section title of the navigation: a click on it shows its lessons.
-        await page.getByText('Kajenn and Asqueel', {exact:true}).click();
-        await page.getByRole('treeitem', {name:'Load and save a customer',exact:true}).click();
-        const single = page.frameLocator('iframe[src$="/91-kajenn_db/01_customer"]');
+        const lesson = `http://127.0.0.1:${port}/py/91-kajenn_db/`;
+        await page.goto(lesson + '01_customer');
+        const single = page;
         async function status(view, state) {
             await view.locator('#customer-status').filter({hasText:new RegExp(`^${state}$`)}).waitFor();
         }
         async function customerName(view, name) {
             const deadline = Date.now() + 15000;
-            while (await view.locator('#customer-name').inputValue() !== name && Date.now() < deadline) {
+            while (await view.locator('#customer-name input').inputValue() !== name && Date.now() < deadline) {
                 await new Promise(resolve => setTimeout(resolve, 50));
             }
-            assert.equal(await view.locator('#customer-name').inputValue(), name);
+            assert.equal(await view.locator('#customer-name input').inputValue(), name);
         }
         // A click blocks a Gramlot button for 200 ms (#192). A new click on the same button waits for the end of the block.
         const lastClicks = new Map();
@@ -65,14 +63,14 @@ for (const engine of engines.length ? engines : ['chromium']) {
         }
         async function load(view, key, name) {
             await view.locator('#customer-status').filter({hasText:/^(unset|loaded|saved|error)$/}).waitFor();
-            await view.locator('#customer-key').fill(key);
-            await view.locator('#customer-key').blur();
+            await view.locator('#customer-key input').fill(key);
+            await view.locator('#customer-key input').blur();
             await view.locator('#loaded-key').filter({hasText:new RegExp(`^${key}$`)}).waitFor();
             await status(view,'loaded');
             await customerName(view,name);
         }
         async function save(view, name) {
-            await view.locator('#customer-name').fill(name);
+            await view.locator('#customer-name input').fill(name);
             await clickButton(view,'#save-customer');
             await status(view,'saved');
             assert.equal(await view.locator('#customer-error').textContent(),'');
@@ -85,26 +83,26 @@ for (const engine of engines.length ? engines : ['chromium']) {
         await load(single,'1','Mario Rossi');
         await save(single,'Mario saved in gallery');
         await reload(single,'Mario saved in gallery');
-        await single.locator('#customer-name').fill('');
+        await single.locator('#customer-name input').fill('');
         await clickButton(single,'#save-customer');
         await status(single,'error');
         assert.match(await single.locator('#customer-error').textContent(),/Name is required/);
         await reload(single,'Mario saved in gallery');
-        await single.locator('#customer-email').fill('anna@example.com');
+        await single.locator('#customer-email input').fill('anna@example.com');
         await clickButton(single,'#save-customer');
         await status(single,'error');
         assert.notEqual(await single.locator('#customer-error').textContent(),'');
         await reload(single,'Mario saved in gallery');
-        assert.equal(await single.locator('#customer-email').inputValue(),'mario@example.com');
-        await single.locator('#customer-key').fill('99');
-        await single.locator('#customer-key').blur();
+        assert.equal(await single.locator('#customer-email input').inputValue(),'mario@example.com');
+        await single.locator('#customer-key input').fill('99');
+        await single.locator('#customer-key input').blur();
         await status(single,'error');
         assert.equal(await single.locator('#loaded-key').textContent(),'1');
-        assert.equal(await single.locator('#customer-name').inputValue(),'Mario saved in gallery');
+        assert.equal(await single.locator('#customer-name input').inputValue(),'Mario saved in gallery');
         console.log(`${engine}: real reads, commit, missing key, validation and database rollback passed`);
 
-        await page.getByRole('treeitem',{name:'Customer editing across windows',exact:true}).click();
-        const family = page.frameLocator('iframe[src$="/91-kajenn_db/02_family"]');
+        await page.goto(lesson + '02_family');
+        const family = page;
         const direct = family.frameLocator('#direct-customer');
         const nested = family.frameLocator('#customer-branch').frameLocator('#nested-customer');
         await load(direct,'1','Mario saved in gallery');
@@ -114,7 +112,7 @@ for (const engine of engines.length ? engines : ['chromium']) {
         const popup = await popupPromise;
         await load(popup,'1','Mario saved in gallery');
         await save(popup,'Mario saved in window');
-        assert.equal(await direct.locator('#customer-name').inputValue(),'Mario saved in gallery');
+        assert.equal(await direct.locator('#customer-name input').inputValue(),'Mario saved in gallery');
         await reload(direct,'Mario saved in window');
         await save(nested,'Anna saved in nested frame');
         await load(popup,'2','Anna saved in nested frame');
@@ -126,7 +124,7 @@ for (const engine of engines.length ? engines : ['chromium']) {
         await load(grandchild,'1','Mario saved in direct frame');
         await save(grandchild,'Mario saved in grandchild');
         await reload(direct,'Mario saved in grandchild');
-        assert.equal(sockets.length,1,`Expected one primary socket: ${sockets}`);
+        assert.equal(sockets.length,2,`Expected one primary socket per visit: ${sockets}`);
         const closed = grandchild.waitForEvent('close');
         await popup.close();
         await closed;

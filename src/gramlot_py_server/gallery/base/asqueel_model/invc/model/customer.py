@@ -2,7 +2,7 @@
 
 class Table:
     def config_db(self, pkg):
-        tbl = pkg.table('customer', pkey='id', sqlname='invc_customer')
+        tbl = pkg.table('customer', pkey='id', caption_field='account_name', sqlname='invc_customer')
         tbl.column('id', dtype='C', notnull=True, size='22')
         tbl.column('account_name', name_long='Customer', dtype='T', notnull=False)
         tbl.column('suburb', dtype='T', notnull=False)

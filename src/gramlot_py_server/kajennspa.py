@@ -33,7 +33,6 @@ class Page(GramlotPage, KajennPage):
     def __init__(self, application=None, page_id=None, connection_id=None):
         # Manifest generation may construct a page before a visit exists.
         super().__init__(application, page_id, connection_id)
-        self._database_access = None if application is None else _KajennDatabases(application)
 
     @property
     def request_identity(self):
@@ -180,7 +179,6 @@ class PagesDispatcher(_KajennOperations, base.Adapter, RoutingClass):
         self._init_operations()
         self.gramlot_server.application = application
         self.gramlot_server._kajenn_operations = self
-        self.gramlot_server._database_access = _KajennDatabases(application)
         self.gramlot_server.websocket_url = "/gramlot/store" if websocket else None
         self._store_channel = _StoreChannel(
             self.gramlot_server,
@@ -239,7 +237,7 @@ class PagesDispatcher(_KajennOperations, base.Adapter, RoutingClass):
         )
 
 
-class Application(SpaApplicationBase):
+class Application(_KajennDatabases, SpaApplicationBase):
     """Mount typed API routes and one or more Gramlot page dispatchers together."""
 
     registry_class = _Registry

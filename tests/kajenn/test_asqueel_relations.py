@@ -26,8 +26,9 @@ def model_config():
 
 class Page(AsqueelRelations):
     relation_roots = ('app.customer',)
-    def async_db(self, name):
-        return _current_request.get().get_async_db(name)
+    @property
+    def async_db(self):
+        return _current_request.get().get_async_db(None)
 
 
 def test_relation_tree_authors_the_inspector_action():

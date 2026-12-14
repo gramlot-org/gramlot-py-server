@@ -1,13 +1,12 @@
 """Disposable database shared by selector contract tests."""
 from asqueel import AsqueelDb, SqlDatabaseConfig
-from gramlot_py_server.db.asqueel import AsqueelSelect
 
 
 def create_database(path):
     recipe = SqlDatabaseConfig()
     root = recipe.source.db("selectors", implementation="sqlite")
     root.connection("main", database=str(path))
-    table = root.packages().package("demo", sqlschema="main", sqlprefix=False).table("customer", pkey="id")
+    table = root.packages().package("demo", sqlschema="main", sqlprefix=False).table("customer", pkey="id", caption_field="name")
     for name, dtype in (("id", "L"), ("name", "T"), ("city", "T"), ("active", "L"), ("secret", "T")):
         table.column(name, dtype=dtype)
     table.formulaColumn("display", sql_formula="$name || ' (' || COALESCE($city,'') || ')'", dtype="T")
@@ -24,10 +23,5 @@ def create_database(path):
             {"id": 9, "name": "Bruno Archiviato", "city": "Roma", "active": 0},
         ])
         mydb.commit()
-    return shared
-
-
-def selection_provider(shared):
-    return AsqueelSelect(shared).register("customers", "demo.customer",
-        identifier="id", caption="name", columns=("city",), filters=("city",),
-        where="$active = :enabled", sqlparams={"enabled": 1})
+    shared.close()
+    return recipe

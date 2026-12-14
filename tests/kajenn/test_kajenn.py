@@ -1,4 +1,5 @@
 import asyncio
+import subprocess
 import threading
 import datetime
 import json
@@ -624,3 +625,36 @@ class Page(BasePage):
                 return server_message(response.text)["value"]
 
             assert sorted(await asyncio.gather(visit(client), visit(other))) == [0, 1]
+
+
+@pytest.mark.asyncio
+async def test_login_recognises_only_refusals_of_main(tmp_path, tmp_path_factory):
+    (tmp_path / 'index.py').write_text("""from gramlot import Page as BasePage
+class Page(BasePage):
+    def pageAuthTags(self): return 'admin'
+    def main(self, root): root.div('Welcome')
+""")
+    cases = []
+    async with client_for(auth_site(tmp_path, tmp_path_factory.mktemp("auth"))) as client:
+        page_id = page_id_of(await client.get("/"))
+        request = envelope(page_id)
+        for auth, expected in [(None, "not_authenticated"), (("bob", "bob-secret"), "not_authorized"),
+                               (("ada", "ada-secret"), None)]:
+            answer = await client.post("/gramlot/rpc", content=request, headers=RPC_HEADERS, auth=auth)
+            assert answer.status_code == 200
+            if expected is None:
+                assert rpc_source(answer.text).nodes[0].value == "Welcome"
+            else:
+                assert rpc_outcome(answer.text) == expected
+            cases.append([request, answer.text, expected])
+            cases.append([envelope(page_id, "fragment"), answer.text, None])
+
+    adapter = files('gramlot_py_server').joinpath('kajenn_login.js').read_text()
+    # Execute the adapter's decision without starting a browser or showing a dialog.
+    script = adapter[adapter.index('function refusal('):adapter.index('function panel(')] + """
+const assert = require('node:assert/strict');
+for (const [request, answer, expected] of JSON.parse(require('node:fs').readFileSync(0, 'utf8'))) {
+    assert.equal(refusal(request, answer), expected);
+}
+"""
+    subprocess.run(['node', '-e', script], input=json.dumps(cases), text=True, check=True)

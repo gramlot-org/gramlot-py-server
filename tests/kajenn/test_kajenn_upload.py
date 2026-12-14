@@ -182,3 +182,39 @@ async def test_lifecycle_releases_prepared_target(tmp_path, monkeypatch, end):
     assert await record["transfer"].status() == {"state": "unsaved"}
     assert key not in registry._records
     assert app._upload_sweeper is None
+
+
+CHAT_PAGE = '''from gramlot import Page as BasePage, ChatPageStore
+class Page(BasePage):
+    def main(self, root): root.div("Chat")
+class PageStore(ChatPageStore):
+    pass
+'''
+
+
+async def test_attachment_route_serves_committed_chat_images_only_to_the_page_owner(tmp_path):
+    (tmp_path / "index.py").write_text(CHAT_PAGE)
+    async with client_for(site(tmp_path)) as client:
+        page_id = page_id_of(await client.get("/"))
+        payload = b"\x89PNG\r\n\x1a\n" + bytes(2 * UPLOAD_BLOCK_SIZE)
+        envelope = {"id": "prepare", "pageId": page_id, "contentType": "upload", "name": "prepare",
+                    "params": {"operation": "chat_files.receive", "metadata": {
+                        "name": "large.png", "size": len(payload), "mediaType": "image/png", "fields": {}, "context": {}}}}
+        reply = await client.post("/gramlot/rpc", content=to_tytx(envelope), headers={"content-type": "application/json"})
+        grant = server_message(reply.text)["value"]
+        headers = {"content-type": "application/octet-stream", "x-gramlot-page-id": page_id,
+                   "x-gramlot-transfer-id": grant["transferId"], "x-gramlot-upload-token": grant["authorization"]}
+        for offset in range(0, len(payload), UPLOAD_BLOCK_SIZE):
+            reply = await client.post("/gramlot/upload", content=payload[offset:offset + UPLOAD_BLOCK_SIZE],
+                                      headers=headers | {"x-gramlot-upload-offset": str(offset)})
+        image = server_message(reply.text)["result"]
+        assert image["url"] == f"/page/gramlot/attachment/{page_id}/{image['ref']}"
+        path = f"/gramlot/attachment/{page_id}/{image['ref']}"
+        reply = await client.get(path)
+        assert reply.status_code == 200 and reply.content == payload
+        assert reply.headers["content-type"] == "image/png"
+        assert reply.headers["content-security-policy"] == "default-src 'none'; sandbox"
+        assert (await client.get(f"/gramlot/attachment/{page_id}/unknown")).status_code == 404
+        assert (await client.get(path, headers={"cookie": "gramlot_owner=elsewhere"})).status_code == 404
+        await client.post("/gramlot/close", json={"pageId": page_id})
+        assert (await client.get(path)).status_code == 404

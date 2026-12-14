@@ -79,11 +79,11 @@ Block ID: **GP-010-015**.
 `Page.css` is a tuple of stylesheet URLs, written as in `<link href>`. The
 server loads the theme of the page before them: the base theme `gramlot-base`,
 which every page has without a line in `Page.css`. `Page.css` lists what follows
-the theme, such as an overlay of the core and the stylesheets of the application:
+the theme, such as an appearance overlay of the core and the stylesheets of the application:
 
 ```python
 class Page(BasePage):
-    css = ("/themes/gramlot-compact/theme.css", "orders-print.css")
+    css = ("/themes/appearances/tonal.css", "orders-print.css")
 ```
 
 A page replaces the base theme with `css_theme = "<name>"` and loads none with
@@ -91,7 +91,7 @@ A page replaces the base theme with `css_theme = "<name>"` and loads none with
 `css_theme` of `GramlotServer`, the base theme of the server: it stays
 `gramlot-base` for every page, and `Page.css_theme` is the only way to change it.
 
-A root-relative URL (`/themes/gramlot-compact/theme.css`) receives the mount
+A root-relative URL (`/themes/appearances/tonal.css`) receives the mount
 prefix once: the adapter serves it from the themes of the core. A relative URL
 (`orders-print.css`) and an absolute URL stay as written. A `Page.css`
 URL that points inside the pages folder is served by the companion rule when it

@@ -44,9 +44,10 @@ def relation_provider(tmp_path):
 def test_direct_auxiliary_relations_and_nulls(relation_provider):
     columns = ["id", "@state.name", "@state.@country.name"]
     rows = relation_provider.query("demo.customer", columns, [], ["id"], None)
+    assert all(list(row) == ["id", "_state_name", "_state__country_name"] for row in rows)
     assert rows == [
-        {"id":1, "@state.name":"Tasmania", "@state.@country.name":"Australia"},
-        {"id":2, "@state.name":None, "@state.@country.name":None},
+        {"id":1, "_state_name":"Tasmania", "_state__country_name":"Australia"},
+        {"id":2, "_state_name":None, "_state__country_name":None},
     ]
 
 
@@ -54,3 +55,14 @@ def test_direct_auxiliary_relations_and_nulls(relation_provider):
 def test_expressions_and_alias_collisions_are_refused(relation_provider, columns):
     with pytest.raises(ValueError):
         relation_provider.query("demo.customer", columns, [], [], None)
+
+
+def test_hidden_field_reuses_only_a_preceding_compiled_relation(relation_provider):
+    columns = ["id", "@state.@country.name", "state", "_state__country_name"]
+    rows = relation_provider.query("demo.customer", columns, [], ["id"], None)
+    assert list(rows[0].items()) == [("id", 1), ("_state__country_name", "Australia"), ("state", "TAS")]
+    assert rows[1]["_state__country_name"] is None
+    with pytest.raises(ValueError, match="Unknown column"):
+        relation_provider.query("demo.customer", ["_state__country_name"], [], [], None)
+    with pytest.raises(ValueError, match="Unknown column"):
+        relation_provider.query("demo.customer", ["@state.name", "_other"], [], [], None)

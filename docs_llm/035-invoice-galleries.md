@@ -73,7 +73,8 @@ Block ID: **GP-035-035**.
 
 The customer selector requests the state name with
 `auxColumns="@state.name"`. Asqueel follows the model relation. The
-result retains the original projection key.
+result uses the compiled column name `_state_name` in projection order.
+Use `selected__state_name` to copy its value to Data.
 
 <a id="gp-035-060"></a>
 ## 060 · State-dependent selectors

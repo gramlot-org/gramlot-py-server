@@ -40,18 +40,14 @@ Playwright Chromium:
 - `browser`: `scripts/verify_browser.mjs` serves a pages folder with each
   adapter under `/py` and the strict profile (the 301 of `/py`, an image of the
   `assets` map, the core theme, a Python page that takes its `Logic` from its
-  page module); `scripts/verify_gallery_browser.mjs` starts
-  `gramlot <environment> gallery` with and without `--mount /py` and opens the
-  gallery, every example it links, the `Logic` of c03 and the absence of environment quick-start routes.
+  page module).
 - `install`, one run per environment: `scripts/verify_install.py` installs the
   built wheel in a clean virtual environment, runs `gramlot <environment> new`,
-  `pip install -r requirements.txt`, the printed start command and
-  `gramlot <environment> gallery --mount /py`, and opens each page with
-  `scripts/verify_url_browser.mjs`.
+  `pip install -r requirements.txt` and the printed start command, and opens the
+  page with `scripts/verify_url_browser.mjs`.
 
 ```sh
 node scripts/verify_browser.mjs "$(command -v python)" "$PLAYWRIGHT_ENTRY" chromium webkit
-node scripts/verify_gallery_browser.mjs "$(command -v python)" "$PLAYWRIGHT_ENTRY" chromium webkit
 python -m build --wheel -o dist .
 python scripts/verify_install.py django dist/gramlot_py_server-*.whl "$PLAYWRIGHT_ENTRY" chromium
 ```

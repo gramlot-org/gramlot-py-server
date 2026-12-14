@@ -27,7 +27,7 @@ def model_config():
 class Page(AsqueelRelations):
     relation_roots = ('app.customer',)
     def async_db(self, name):
-        return _current_request.get().async_db(name)
+        return _current_request.get().get_async_db(name)
 
 
 def test_relation_tree_authors_the_inspector_action():
@@ -64,7 +64,7 @@ def test_group_name_collision_is_rejected():
     table.colgroup('id', name_long='Identifiers').column('code', dtype='T')
     db = AsqueelDb(config)
     class Request:
-        def async_db(self, name): return db
+        def get_async_db(self, name): return db
     token = _current_request.set(Request())
     try:
         with pytest.raises(ValueError, match='Field and group names collide'):
@@ -77,7 +77,7 @@ def test_group_name_collision_is_rejected():
 def test_asqueel_levels_are_lazy_and_restricted():
     db = AsqueelDb(model_config())
     class Request:
-        def async_db(self, name):
+        def get_async_db(self, name):
             assert name is None
             return db
     token = _current_request.set(Request())
@@ -137,7 +137,7 @@ async def test_kajenn_rpc_uses_request_database(tmp_path):
     from kajenn_support import running_kajenn
     import re
     import httpx
-    from genro_tytx import from_tytx
+    import json
     from kajenn import AsgiServer
     from kajenn.config import AsgiConfigBuilder
     from kajenn_db.asqueel import AsqueelDbHandler
@@ -170,14 +170,19 @@ class Page(AsqueelRelations, BasePage):
             response = await client.post('/gramlot/rpc', content=to_tytx(payload),
                                          headers={'content-type': 'application/json'})
             assert response.status_code == 200
-            return from_tytx(response.text)
+            # A client cannot deserialize resolvers signed with the page's key.
+            # Inspect the wire rows and the opaque tokens as the browser does.
+            lines = [json.loads(line) for line in response.text.splitlines() if line]
+            assert lines[0]['__envelope'].get('error') is None, lines[0]
+            return {'.'.join([*parent, label]): data
+                    for parent, label, _, data, _ in (row for row in lines
+                                                      if isinstance(row, list))}
+
+        signed = r'::RSLV:[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+'
         root = await call('')
-        assert root.get('error') is None, root
-        assert root['value'].get_node('@invoices').resolver is not None
+        assert re.fullmatch(signed, root['@invoices'])
         child = await call('@invoices')
-        assert child.get('error') is None, child
-        assert child['value'].get_node('customer_id') is not None
-        assert child['value'].get_node('links.@customer_id').resolver is not None
+        assert 'customer_id' in child
+        assert re.fullmatch(signed, child['links.@customer_id'])
         nested = await call('@invoices.links.@customer_id')
-        assert nested.get('error') is None, nested
-        assert nested['value'].get_node('contact.email') is not None
+        assert 'contact.email' in nested

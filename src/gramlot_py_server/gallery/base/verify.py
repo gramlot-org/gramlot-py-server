@@ -14,8 +14,8 @@ def verify(backend):
     for name, table in spec['tables'].items():
         fields = [c['name'] for c in table['columns']]
         if backend == 'asqueel':
-            with provider.database.session() as session:
-                model = session.table('invc.'+name)
+            with provider.database.open() as mydb:
+                model = mydb.table('invc.'+name)
                 assert set(model.model.columns) == set(fields)
                 assert not model.query(columns=','.join('$'+f for f in fields),where='1=0').fetch()
                 counts[name] = model.query().count()
@@ -75,8 +75,8 @@ def verify(backend):
     if backend == 'asqueel':
         for row in expected:
             row['_state_name'] = row.pop('state_name')
-        with provider.database.session() as session:
-            assert session.table('invc.customer').column('state_name') is None
+        with provider.database.open() as mydb:
+            assert mydb.table('invc.customer').column('state_name') is None
     result = provider.select(dbtable='customers', _querystring='',
         hiddenColumns='suburb,state', auxColumns=auxiliary, limit=len(expected)+1)
     assert result['columns'] == ['account_name', state_field]

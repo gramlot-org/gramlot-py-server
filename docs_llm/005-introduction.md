@@ -6,7 +6,7 @@ Derived from a guide of the archived gramlot-uvicorn repository.
 
 [Paired view](../docs/005-introduction.md).
 
-Start with [the command](020-command.md) to run a gallery or create a project,
+Start with [the command](020-command.md) to create a project,
 then [the Uvicorn tutorial](105-tutorial.md), or the guide for your existing web
 framework. Use [configuration](110-configuration.md) and
 [deployment](115-deployment.md) after the first page works.
@@ -57,17 +57,17 @@ routes and the translation between its framework and that base.
 
 Block ID: **GP-005-010**.
 
-Python 3.11 or later. The package declares `gramlot>=0.3.36`. Each adapter comes
+Python 3.11 or later. The package declares `gramlot`. Each adapter comes
 with the extra of the same name, which installs its framework:
 
 | Extra | Module | Names | Guide |
 | --- | --- | --- | --- |
-| `uvicorn` | `gramlot_py_server.uvicorn` | `Application`, `create_application(pages, **options)` | [Uvicorn tutorial](105-tutorial.md) |
-| `django` | `gramlot_py_server.django` | `Pages`; its `urlpatterns` go into a URLconf | [Django](205-django.md) |
-| `flask` | `gramlot_py_server.flask` | `Pages`, `mount_pages(app, pages, **options)` | [Flask](305-flask.md) |
-| `fastapi` | `gramlot_py_server.fastapi` | `Pages`, `mount_pages(app, pages, **options)`, `Application` | [FastAPI](405-fastapi.md) |
+| `uvicorn` | `gramlot_py_server.uvicorn` | `Application`, `create_application(pages, **options)`, `create_site`, `serve_site` | [Uvicorn tutorial](105-tutorial.md) |
+| `django` | `gramlot_py_server.django` | `Pages`; its `urlpatterns` go into a URLconf; `create_site`, `serve_site` | [Django](205-django.md) |
+| `flask` | `gramlot_py_server.flask` | `Pages`, `mount_pages(app, pages, **options)`, `create_site`, `serve_site` | [Flask](305-flask.md) |
+| `fastapi` | `gramlot_py_server.fastapi` | `Pages`, `mount_pages(app, pages, **options)`, `Application`, `create_site`, `serve_site` | [FastAPI](405-fastapi.md) |
 | `kajenn` | `gramlot_py_server.kajenn` | `Application`, a Kajenn `RoutedApplication` | [Kajenn](505-kajenn.md) |
-| `gallery` | `gramlot_py_server.gallery` | `gramlot <environment> gallery`; installs `gramlot-examples` | [The gramlot command](020-command.md) |
+| `gallery` | `gramlot_py_server.gallery` | `stage`; installs `gramlot-examples`, which `stage` needs | [Hosting a separate gallery module](025-gallery-modules.md) |
 
 ```sh
 python -m pip install "gramlot-py-server[flask]"
@@ -80,8 +80,7 @@ application, and the extra `uvicorn` installs the server that runs it. The
 extras `test` and `docs` install the test suite and the documentation build.
 
 The package installs the command `gramlot <environment> <verb>`:
-`gramlot django new my-site` writes the quick start project of a framework,
-`gramlot django gallery` serves the example gallery with its adapter. See
+`gramlot django new my-site` writes the quick start project of a framework. See
 [The gramlot command](020-command.md).
 
 <a id="gp-005-015"></a>
@@ -111,9 +110,10 @@ five adapters answer the same paths:
 3. **Main.** The runtime posts the envelope
    `{"id", "pageId", "contentType": "source", "name": "main", "params": {}}`,
    as TYTX JSON, to `/gramlot/rpc`. The adapter passes the body text to
-   `GramlotServer.call`, which runs `Page.main(root)` on the server, and
-   answers the response envelope `{"id", "contentType", "value"}`: `value` is
-   the Source tree as TYTX. The runtime renders the DOM from it and installs
+   `GramlotServer.call`, which runs `Page.main(root)` on the server. The
+   answer is one JSONL document (`application/jsonl`): line 1 is the envelope
+   `{"__envelope": {"id", "contentType", "__blocks"}}`, then the Source tree as
+   one `.tytxl` Bag block. The runtime renders the DOM from it and installs
    the data binding.
 4. **Calls.** Every later call goes to `/gramlot/rpc` too: `contentType`
    `source` names a fragment, `data` an endpoint (`@endpoint`, called by
@@ -253,3 +253,57 @@ turns the request of its framework into a `Request`, awaits `Adapter.handle` and
 turns the `Reply` into a response of its framework. The names are in the
 [Uvicorn reference](120-reference.md); the adapter guides list what each
 adapter adds.
+
+
+<a id="gp-005-040"></a>
+
+## 040 · A site: several applications in one process
+
+Block ID: **GP-005-040**.
+
+A site is several applications in one process. Each application has its pages
+folder, its mount and its storage. The modules `uvicorn`, `django`, `flask` and
+`fastapi` have the same two functions:
+
+| Function | Result |
+| --- | --- |
+| `create_site(applications)` | the object of the framework, not started |
+| `serve_site(applications, host="127.0.0.1", port=8000)` | starts the server of the framework |
+
+`applications` is a list. Each item is a mapping with the keys of an application
+of a Kajenn site recipe:
+
+| Key | Meaning |
+| --- | --- |
+| `code` | the name of the application in the site; `application.code` gives it |
+| `pages` | the pages folder |
+| `mount` | the prefix of the URLs; `""` is the site root; without `mount` the prefix is the `code` |
+| `app_class` | a subclass of the adapter class of the module; without it, that class |
+
+Each other key is an option of the adapter.
+
+```python
+from gramlot_py_server.flask import serve_site
+
+serve_site([
+    {"code": "start", "mount": "", "pages": "start"},
+    {"code": "gallery", "pages": "gallery/pages", "page_ttl": 600},
+])
+```
+
+`/` opens the pages of `start`. `/gallery/` opens the pages of `gallery`. The
+application with the longest mount answers a request: the order of the list does
+not change the result. Two applications with the same mount raise `ValueError`.
+
+`create_site` returns a different object in each module:
+
+| Module | Object | The applications |
+| --- | --- | --- |
+| `uvicorn` | `Site`, an ASGI application | `site.applications` |
+| `django` | `Site`, a URLconf with `urlpatterns` | `site.applications` |
+| `flask` | a `Flask` app | `app.extensions["gramlot_pages"]`, by mount path |
+| `fastapi` | a `FastAPI` app | `app.state.gramlot_pages`, by mount path |
+
+The adapter class is `Application` in `uvicorn` and `Pages` in the other three
+modules. On Kajenn the site recipe declares the applications: see
+[Kajenn](505-kajenn.md).

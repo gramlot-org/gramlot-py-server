@@ -47,6 +47,7 @@ settings.configure(SECRET_KEY='test', DATABASES={'default':{
 import django
 django.setup()
 from gramlot_py_server.django import Pages, _URLconf
+from gramlot.documents import read_answer
 from django.test import Client
 pages=Pages(sys.argv[1])
 settings.ROOT_URLCONF=_URLconf(pages.urlpatterns)
@@ -59,10 +60,10 @@ try:
         response=client.post('/gramlot/rpc',json.dumps(dict(id='test',pageId=page_id,
             contentType=kind,name=name,params={})),content_type='application/json')
         assert response.status_code == 200
-        result=response.json()
+        result,blocks=read_answer(response.content.decode())
         assert 'error' not in result,result
         if kind == 'data': assert result['value'] == 42
-        else: assert '42' in result['value']
+        else: assert '42' in str(blocks[0].to_tytx())
 finally:
     pages.shutdown()
 '''

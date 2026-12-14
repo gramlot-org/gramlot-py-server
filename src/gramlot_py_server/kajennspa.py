@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
 from contextvars import ContextVar
 
@@ -16,7 +15,12 @@ from kajenn.spa_registry import UnknownPage
 from kajenn.websocket import WebSocket
 
 from . import base
-from .kajenn import Application as LegacyApplication, _KajennFileServer, _KajennOperations
+from .kajenn import (
+    Application as LegacyApplication,
+    _KajennDatabases,
+    _KajennFileServer,
+    _KajennOperations,
+)
 from .store_channel import _StoreChannel
 from .terminal_channel import _TerminalChannel
 
@@ -29,7 +33,7 @@ class Page(GramlotPage, KajennPage):
     def __init__(self, application=None, page_id=None, connection_id=None):
         # Manifest generation may construct a page before a visit exists.
         super().__init__(application, page_id, connection_id)
-        self._database_access = application
+        self._database_access = None if application is None else _KajennDatabases(application)
 
     @property
     def request_identity(self):
@@ -42,6 +46,25 @@ class Page(GramlotPage, KajennPage):
         """The live Gramlot PageStore, retained across instance eviction."""
         return self.state.page_store["store"]
 
+    def page_store(self, page_id=None, path=None):
+        """Resolve the destination on this visit, even across SPA dispatchers."""
+        try:
+            state = self.application.registry.page_state(
+                self.page_id if page_id is None else page_id, connection_id=self.connection_id
+            )
+        except UnknownPage as error:
+            raise PageExpired("Unknown, expired or unowned page") from error
+        server = state.page_store["server"]
+        return server.store_for_call(self.page_id, page_id, owner=self.connection_id).access(path)
+
+    def connection_store(self, path=None):
+        """Use the current visit's store across the pages of this connection."""
+        return self.application.registry.scoped_store(self.state.connection_store).access(path)
+
+    def user_store(self, path=None):
+        """Resolve the current principal afresh on each access, including after login."""
+        return self.application.registry.scoped_store(self.state.user_store).access(path)
+
 
 class PageStore(GramlotPageStore):
     """A store that may rebuild shared bindings after a verified session login."""
@@ -53,6 +76,15 @@ class PageStore(GramlotPageStore):
 class _Registry(SpaRegistry):
     def new_store(self):
         return {}
+
+    def scoped_store(self, record):
+        """Create a store once under the registry lock. Access its Bag outside the lock."""
+        with self._lock:
+            if "store" not in record:
+                store = GramlotPageStore()
+                store.start()
+                record["store"] = store
+            return record["store"]
 
     def page_user_changed(self, previous, current):
         store = current.page_store.get("store")
@@ -87,7 +119,9 @@ class _SpaFileServer(_KajennFileServer):
 
     def create_page_store(self, store_class, *, page_id, owner):
         store = super().create_page_store(store_class, page_id=page_id, owner=owner)
-        store.application = self.application
+        # Gramlot 0.6 supplies a read-only property bound to the server.
+        if not hasattr(GramlotPageStore, "application"):
+            store.application = self.application
         store.page_id = page_id
         store.connection_id = owner
         self.application.registry.page_state(page_id, connection_id=owner).page_store["store"] = (
@@ -135,6 +169,7 @@ class PagesDispatcher(_KajennOperations, base.Adapter, RoutingClass):
     """Serve one pages folder below a named branch of the application."""
 
     server_class = _SpaFileServer
+    login_settings = None  # The SPA dispatcher does not serve the login module.
 
     def __init__(self, application, name, pages, *, websocket=True, **options):
         self.application = application
@@ -142,9 +177,10 @@ class PagesDispatcher(_KajennOperations, base.Adapter, RoutingClass):
         prefix = "/".join(filter(None, (application.mount, name)))
         # Adapter builds the file server before collection discovery.
         super().__init__(pages, mount_path=prefix, **options)
-        self._init_operations(application._operation_lock)
+        self._init_operations()
         self.gramlot_server.application = application
-        self.gramlot_server._database_access = self
+        self.gramlot_server._kajenn_operations = self
+        self.gramlot_server._database_access = _KajennDatabases(application)
         self.gramlot_server.websocket_url = "/gramlot/store" if websocket else None
         self._store_channel = _StoreChannel(
             self.gramlot_server,
@@ -158,12 +194,6 @@ class PagesDispatcher(_KajennOperations, base.Adapter, RoutingClass):
     @property
     def server(self):
         return self.application.server
-
-    def db(self, name=None):
-        return self.application.db(name)
-
-    def async_db(self, name=None):
-        return self.application.async_db(name)
 
     @route(media_type="text/html", channel_channels="api")
     async def index(self, *segments, _request, body_raw=None, **_query):
@@ -218,7 +248,6 @@ class Application(SpaApplicationBase):
     def __init__(self, pages=None, *, branch="pages", websocket=True, **kwargs):
         super().__init__(**kwargs)
         self._dispatchers = {}
-        self._operation_lock = asyncio.Lock()
         self._page_identity = ContextVar("gramlot_page_identity", default=None)
         if pages is not None:
             self.add_pages(branch, pages, websocket=websocket)

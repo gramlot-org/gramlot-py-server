@@ -135,11 +135,12 @@ Block ID: **GP-015-020**.
 installed: `pip install "gramlot-py-server[django]"` for
 `gramlot_py_server.django`, and the same for `flask`, `fastapi` and `kajenn`. The
 command `gramlot` reports the same case as
-`gramlot django: asgiref is not installed. Install the extra: …`, and a gallery
-without `gramlot-examples` as `The gallery needs gramlot-examples: …`; the
-other messages of the command are in [The gramlot command](020-command.md).
+`gramlot django: asgiref is not installed. Install the extra: …`. The other
+messages of the command are in [The gramlot command](020-command.md).
+`gramlot_py_server.gallery.stage` without `gramlot-examples` stops with
+`The gallery needs gramlot-examples: …`. Install the extra `gallery`.
 
-**Two cores.** The package declares `gramlot>=0.3.36`. `pip show gramlot`
+**Two cores.** The package declares `gramlot`. `pip show gramlot`
 reports the version and the location of the core that Python imports. When a
 copy from PyPI and a copy installed in editable mode from a checkout are both
 present, the report names the one that wins. Uninstall the other, or keep one

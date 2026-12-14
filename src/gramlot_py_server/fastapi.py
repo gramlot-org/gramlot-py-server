@@ -9,7 +9,6 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import Response
 
 from gramlot_py_server import base
-from gramlot_py_server.gallery import add_gallery
 from gramlot_py_server.scaffold import add_new
 
 
@@ -23,6 +22,10 @@ class Pages(base.Adapter):
 
     The HTTP rules, the same in every adapter, are those of ``gramlot_py_server.base``.
     """
+
+    def __init__(self, pages: str | Path, *, code: str | None = None, **options) -> None:
+        super().__init__(pages, **options)
+        self.code = code
 
     def mount(self, app: FastAPI) -> None:
         """Include the routes and register ``shutdown``. Every method of every URL reaches
@@ -65,12 +68,12 @@ class Application(FastAPI):
 
     def __init__(self, pages: str | Path, *, mount_path: str = "", page_ttl: float = 1800,
                  max_pages: int = 1000, content_security_policy: str | None = None,
-                 library_source: str = "cdn", assets: dict | None = None, collections=(),
+                 library_source: str = "cdn", assets: dict | None = None, site_icons: dict | None = None, site_icon_directory: str | Path | None = None, collections=(),
                  **fastapi_options) -> None:
         super().__init__(**fastapi_options)
         self.gramlot_pages = mount_pages(
             self, pages, mount_path=mount_path, page_ttl=page_ttl, max_pages=max_pages,
-            content_security_policy=content_security_policy, library_source=library_source,
+            content_security_policy=content_security_policy, library_source=library_source, site_icons=site_icons, site_icon_directory=site_icon_directory,
             assets=assets, collections=collections,
         )
 
@@ -90,10 +93,29 @@ def serve(pages: str | Path, *, host: str = "127.0.0.1", port: int = 8000, **opt
     uvicorn.run(Application(pages, **options), host=host, port=port)
 
 
+def create_site(applications) -> FastAPI:
+    """Create the FastAPI app of a site: several applications in one process.
+
+    ``applications`` are the declarations of ``base.site_applications``. ``app_class`` is a subclass of
+    ``Pages``. ``app.state.gramlot_pages`` gives the ``Pages`` of each mount path."""
+    app = FastAPI()
+    app.state.gramlot_pages = {}
+    for integration in base.site_applications(applications, Pages):
+        integration.mount(app)
+        app.state.gramlot_pages[integration.mount_path] = integration
+    return app
+
+
+def serve_site(applications, *, host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Serve the site of ``applications`` under Uvicorn until it stops. See ``create_site``."""
+    import uvicorn
+
+    uvicorn.run(create_site(applications), host=host, port=port)
+
+
 def commands(verbs) -> None:
     """The verbs of ``gramlot fastapi``: an entry point of ``gramlot_py_server.commands``."""
     add_new(verbs, "fastapi", start="uvicorn app:app", url="http://127.0.0.1:8000/")
-    add_gallery(verbs, "fastapi", serve)
 
 
-__all__ = ["Application", "Pages", "mount_pages"]
+__all__ = ["Application", "Pages", "create_site", "mount_pages", "serve_site"]

@@ -18,7 +18,7 @@ django.setup()
 from django.test import Client
 client = Client()
 document = client.get("/")
-page_id = re.search(r'"pageId":"([0-9a-f]+)"', document.content.decode()).group(1)
+page_id = re.search(r'"pageId":"(Z[0-9A-Za-z]{21})"', document.content.decode()).group(1)
 envelope = json.dumps({"id": "1", "pageId": page_id, "contentType": "source", "name": "main", "params": {}})
 main = client.post("/gramlot/rpc", envelope, content_type="application/json")
 logic = client.get("/index.js")
@@ -35,7 +35,7 @@ print(json.dumps({
 
 def test_new_project_serves_the_page_and_its_logic(new_project, capsys, source_tags):
     folder, _ = new_project("django")
-    check_files(folder, "settings.py", "gramlot-py-server[django]>=0.2.11",
+    check_files(folder, "settings.py", "gramlot-py-server[django]",
                 "django-admin runserver --settings=settings --pythonpath=.", capsys.readouterr().out)
     paths = [str(folder), os.environ.get("PYTHONPATH", "")]
     env = {**os.environ, "DJANGO_SETTINGS_MODULE": "settings", "PYTHONPATH": os.pathsep.join(filter(None, paths))}

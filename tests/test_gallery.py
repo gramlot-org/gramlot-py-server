@@ -1,4 +1,4 @@
-"""The staging of the gallery and the catalogues of the five environments."""
+"""The staging of the gallery."""
 import json
 import shutil
 import subprocess
@@ -7,55 +7,7 @@ import sys
 import pytest
 from gramlot_examples import build_gallery
 
-from gramlot_py_server import cli
-from gramlot_py_server.gallery import environment_catalogs, examples_package, stage
-
-ENVIRONMENTS = {
-    "uvicorn": ["app.py"],
-    "django": ["settings.py", "urls.py"],
-    "flask": ["app.py"],
-    "fastapi": ["app.py"],
-    "kajenn": ["config.py"],
-}
-
-
-@pytest.mark.parametrize("environment", sorted(ENVIRONMENTS))
-def test_environment_gallery_contains_common_examples_without_quick_start(environment):
-    catalogs = environment_catalogs(environment)
-    assert catalogs == []
-    gallery = build_gallery(catalogs)
-    assert gallery["routes"].keys() == build_gallery()["routes"].keys()
-    assert f"{environment}-01" not in gallery["routes"]
-    assert all(example["title"] != "Quick start"
-               for family in gallery["families"] for example in family["examples"])
-
-
-@pytest.mark.parametrize("prefix", ["/py", ""])
-def test_stage_writes_one_page_per_route(tmp_path, prefix):
-    assets = stage(tmp_path, environment_catalogs("uvicorn"), prefix)
-    index = (tmp_path / "index.py").read_text()
-    assert f"logoUrl = '{prefix}/assets/branding/svg/gramlot-horizontal-primary.svg'" in index
-    assert f'{prefix}/gallery/dist/gallery.js' in (tmp_path / "index_aux.js").read_text()
-    assert "07-tools" in (tmp_path / ".gallery-tools/catalog.json").read_text()
-    assert f"root.script(src='{prefix}/gallery/dist/frame.js')" in (tmp_path / "pages/00-html_svg/01-html_basics/01-hello_world.py").read_text()
-    assert "super().main(root.main(class_='example-page stack'))" in (tmp_path / "pages/00-html_svg/01-html_basics/01-hello_world.py").read_text()
-    assert "super().main(root)" in (tmp_path / "pages/05-grid/13_editing.py").read_text()
-    assert "super().main(root)" in (tmp_path / "pages/06-editors/03-html.py").read_text()
-    stub = (tmp_path / "pages/03-controllers/01-logic/03-named_logic_aux.js").read_text()
-    assert stub == f'export * from "{prefix}/pages/03-controllers/01-logic/03-named_logic.js";\n'
-    assert assets["/pages/03-controllers/01-logic/03-named_logic.js"]["type"] == "text/javascript; charset=utf-8"
-    assert not (tmp_path / "uvicorn-01.py").exists()
-    assert not (tmp_path / "uvicorn-01_aux.js").exists()
-    assert assets["/pages/03-controllers/01-logic/03-named_logic.py"]["type"] == "text/plain"
-    routes = build_gallery(environment_catalogs("uvicorn"))["routes"]
-    for key, route in routes.items():
-        key = "index" if key == "index" else route["url"]
-        assert (tmp_path / f"{key}.py").is_file()
-        assert (tmp_path / f"{key}_data.tytx").is_file() == (route["data"] is not None)
-        if route["data"] is not None:
-            assert (tmp_path / f"{key}_data.tytx").read_bytes() == route["data"].read_bytes()
-        assert (tmp_path / f"{key}.css").is_file() == (route["stylesheet"] is not None)
-        assert (tmp_path / f"{key}_aux.js").is_file() == (key == "index" or route["logic"] is not None)
+from gramlot_py_server.gallery import examples_package, stage
 
 
 def logic_catalog(tmp_path):
@@ -78,10 +30,15 @@ def test_stage_accepts_logic_modules_with_and_without_logic(tmp_path):
     pages = tmp_path / "staged"
     pages.mkdir()
     assets = stage(pages, logic_catalog(tmp_path), "/py")
-    assert not (pages / "pages/logic/01_plain_aux.js").exists()
+    assert not (pages / "pages/logic/01_plain.js").exists()
     assert assets["/pages/logic/01_plain.js"]["type"] != "text/javascript; charset=utf-8"
-    assert (pages / "pages/logic/02_logic_aux.js").read_text() == 'export * from "/py/pages/logic/02_logic.js";\n'
+    assert (pages / "pages/logic/02_logic.js").read_text() == 'export * from "/py/pages/logic/02_logic.js";\n'
     assert assets["/pages/logic/02_logic.js"]["type"] == "text/javascript; charset=utf-8"
+    from gramlot.server import GramlotFileServer
+    server = GramlotFileServer(pages)
+    for name, js in (("01_plain", []), ("02_logic", [{"url": "/pages/logic/02_logic.js", "group": None}])):
+        page = f"pages/logic/{name}"
+        assert server.resolve_resources(page, server.resolve_page(page))["js"] == js
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to import the staged modules")
@@ -90,9 +47,9 @@ def test_staged_companions_import_with_and_without_logic(tmp_path):
     pages = tmp_path / "staged"
     pages.mkdir()
     stage(pages, logic_catalog(tmp_path), tmp_path.as_uri())
-    assert not (pages / "pages/logic/01_plain_aux.js").exists()
+    assert not (pages / "pages/logic/01_plain.js").exists()
     script = (
-        f"const logic = await import({(pages / 'pages/logic/02_logic_aux.js').as_uri()!r});\n"
+        f"const logic = await import({(pages / 'pages/logic/02_logic.js').as_uri()!r});\n"
         "console.log(JSON.stringify([typeof logic.Logic, new logic.Logic().twice(4)]));\n"
     )
     result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
@@ -106,30 +63,6 @@ def test_gallery_without_gramlot_examples_names_the_extra(monkeypatch):
         examples_package()
     assert str(raised.value) == (
         'The gallery needs gramlot-examples: python -m pip install "gramlot-py-server[gallery]"')
-
-
-def test_gallery_options(tmp_path):
-    catalog = tmp_path / "catalog.json"
-    catalog.write_text(json.dumps({"environment": "extra", "families": []}))
-    served = {}
-
-    def serve(pages, **options):
-        served.update(options, staged=sorted(path.name for path in pages.iterdir())[:3], index=(pages / "index.py").read_text())
-
-    parser = cli.argparse.ArgumentParser()
-    verbs = parser.add_subparsers(dest="verb", required=True)
-    from gramlot_py_server.gallery import add_gallery
-
-    add_gallery(verbs, "uvicorn", serve)
-    options = parser.parse_args(["gallery", "--port", "9001", "--mount", "py/",
-                                 "--catalog", str(catalog), str(tmp_path), "--serverless-download", "/downloads/gallery.zip"])
-    assert options.run(options) == 0
-    assert served["host"] == "127.0.0.1" and served["port"] == 9001
-    assert served["mount_path"] == "/py"
-    assert "serverless_download_url = '/downloads/gallery.zip'" in served["index"]
-    assert served["assets"]["/gallery/dist/gallery.js"]["type"] == "application/javascript"
-    defaults = parser.parse_args(["gallery"])
-    assert (defaults.host, defaults.port, defaults.mount, defaults.catalog) == ("127.0.0.1", 8080, "", [])
 
 
 def test_tools_navigation_keeps_playground_and_ide_together(tmp_path):
@@ -164,11 +97,12 @@ def test_directory_tool_is_read_only_and_bounded_to_samples(tmp_path):
 
 def test_gallery_content_frame_owns_the_example_layout(tmp_path):
     from gramlot.server import GramlotFileServer
+    from gramlot.collection import grammar_document
     from gramlot_examples.gallery.collections import collections
 
     stage(tmp_path, [], "")
     page = GramlotFileServer(tmp_path).resolve_page("pages/00-html_svg/01-html_basics/01-hello_world")()
-    grammars = [json.loads(item.verify()[item.grammar]) for item in collections()]
+    grammars = [grammar_document(item.verify()[item.grammar]) for item in collections()]
     builder = page.source_builder("main", collections=grammars)
     page.main(builder.root)
     container = builder.source.nodes[0]
@@ -179,7 +113,6 @@ def test_gallery_content_frame_owns_the_example_layout(tmp_path):
 
 @pytest.mark.asyncio
 async def test_staged_page_keeps_its_server_recipe(tmp_path):
-    from gramlot.server import GramlotFileServer
     catalog = tmp_path / "catalog.json"
     pages = tmp_path / "original"
     (pages / "stores").mkdir(parents=True)
@@ -212,13 +145,3 @@ class PageStore(BaseStore):
     finally:
         server.close_all()
 
-
-def test_visual_editor_host_file_mapping_is_explicit_and_optional(tmp_path):
-    source=tmp_path/'draft.py';source.write_text('class Page: pass')
-    target=tmp_path/'staged';target.mkdir()
-    stage(target, [], '', editor_python=source, remote_edit=True)
-    page=(target/'pages/07-tools/02-visual_source.py').read_text()
-    assert 'VisualEditorPageMixin' in page
-    assert "editor_python = 'page'" in page
-    assert repr(str(source)) in page
-    assert 'remote_edit = True' in page

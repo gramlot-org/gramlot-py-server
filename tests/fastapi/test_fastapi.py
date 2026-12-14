@@ -3,14 +3,16 @@ import re
 from importlib.resources import files
 
 from fastapi.testclient import TestClient
-from genro_tytx import from_tytx
 
-from gallery_checks import check_index_main, expected, gallery_collections, page_id, staged
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
-                        check_owner_cookie, check_refusal, rules_pages)
+                        check_owner_cookie, check_refusal, rules_pages, standard_css)
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
-from gramlot_py_server.fastapi import Application
+from fastapi import FastAPI
+from gramlot_py_server.fastapi import Application, Pages, create_site
 from rpc_checks import RPC_HEADERS, envelope, rpc_outcome, rpc_source
+from site_checks import (SITE_URLS, check_site_applications, check_site_calls, check_site_pages,
+                         site_calls, site_declarations)
+from storage_checks import STORAGE_CALLS, add_lessons, check_storage, storage_folders
 
 PAGE = """from gramlot import Page as BasePage, source
 class Page(BasePage):
@@ -43,10 +45,11 @@ def test_protocol_owner_limits_asset_and_close(tmp_path):
 
         main = rpc(client)
         assert main.status_code == 200
-        assert main.headers["content-type"] == "application/json"
-        assert from_tytx(rpc_source(main.text)).nodes[0].value == "Hello"
+        assert main.headers["content-type"] == "application/jsonl"
+        assert main.headers["x-tytx-transport"] == "jsonl"
+        assert rpc_source(main.text).nodes[0].value == "Hello"
         remote = rpc(client, "details", {"name": "Grace"})
-        assert from_tytx(rpc_source(remote.text)).nodes[0].value == "Grace"
+        assert rpc_source(remote.text).nodes[0].value == "Grace"
         assert rpc_outcome(rpc(client, "missing").text) == "not_found"
         for method in ("fail_lookup", "fail_runtime"):
             response = rpc(client, method)
@@ -113,7 +116,7 @@ def test_mount_path_companions_and_content_security_policy(tmp_path):
         "    def main(self, root): root.h1('Styled')\n"
     )
     (pages / "index.css").write_text("h1 { color: red; }")
-    (pages / "index_aux.js").write_text("export class Logic {}")
+    (pages / "index.js").write_text("export class Logic {}")
     (pages / "index.md").write_text("# Readme")
     (pages / "themes" / "theme.css").write_text("body { margin: 0; }")
     (tmp_path / "outside.css").write_text("secret")
@@ -125,12 +128,12 @@ def test_mount_path_companions_and_content_security_policy(tmp_path):
     assert json.loads(runtime) == "/nested/assets/gramlot.js"
     resources = json.loads(argument)["resources"]
     assert resources["css"] == [
-        "/nested/themes/gramlot-base/theme.css", "/nested/themes/theme.css", "local.css", "/nested/index.css"
+        *standard_css("/nested"), "/nested/themes/theme.css", "local.css", "/nested/index.css"
     ]
-    assert resources["js"] == [{"url": "/nested/index_aux.js", "group": None}]
+    assert resources["js"] == [{"url": "/nested/index.js", "group": None}]
     for url, media_type in (("/nested/themes/theme.css", "text/css"),
                             ("/nested/index.css", "text/css"),
-                            ("/nested/index_aux.js", "text/javascript")):
+                            ("/nested/index.js", "text/javascript")):
         response = client.get(url)
         assert response.status_code == 200
         assert response.headers["content-type"].startswith(media_type)
@@ -229,18 +232,6 @@ def test_core_themes_below_the_mount_path(tmp_path):
     assert client.get("/nested/themes/own.css").content == b"h1 { color: red; }"
 
 
-def test_gallery_under_the_mount_path(tmp_path):
-    folder, assets = staged(tmp_path, "fastapi")
-    client = TestClient(Application(folder, mount_path="/py", assets=assets, collections=gallery_collections()))
-    for url, kind in expected("fastapi"):
-        response = client.get(url)
-        assert response.status_code == 200, url
-        assert response.headers["content-type"].startswith(kind), url
-    document = client.get("/py/").text
-    main = client.post("/py/gramlot/rpc", content=envelope(page_id(document)), headers=RPC_HEADERS)
-    check_index_main(rpc_source(main.text))
-
-
 def test_index_html_opens_the_page_of_its_folder(tmp_path):
     client = TestClient(Application(titled_pages(tmp_path), mount_path="/nested"),
                         follow_redirects=False)
@@ -285,3 +276,29 @@ def test_http_rules_of_the_shared_base(tmp_path):
 def test_the_routes_stay_out_of_the_openapi_schema(tmp_path):
     folder, _ = rules_pages(tmp_path)
     assert Application(folder, mount_path="/nested").openapi()["paths"] == {}
+
+
+def test_page_storage_is_the_storage_of_the_adapter(tmp_path):
+    pages, lessons = storage_folders(tmp_path)
+    app = Application(pages, mount_path="/py")
+    add_lessons(app.gramlot_pages, lessons)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        opened = re.search(r'"pageId":"([^"]+)"', client.get("/py/").text).group(1)
+        answers = [client.post("/py/gramlot/rpc", headers=RPC_HEADERS,
+                               content=envelope(opened, name, params, content_type="data")).text
+                   for name, params in STORAGE_CALLS]
+    check_storage(answers, lessons, "Pages")
+
+
+def test_a_site_serves_several_applications_in_one_process(tmp_path):
+    app = create_site(site_declarations(tmp_path, Pages))
+    assert isinstance(app, FastAPI)
+    check_site_applications(app.state.gramlot_pages.values(), tmp_path, Pages)
+    with TestClient(app, raise_server_exceptions=False, follow_redirects=False) as client:
+        answers = []
+        for url in SITE_URLS:
+            response = client.get(url)
+            answers.append((response.status_code, response.text, response.headers.get("location")))
+        check_site_pages(answers)
+        check_site_calls([client.post(url, headers=RPC_HEADERS, content=body).text
+                          for url, body in site_calls(answers)])

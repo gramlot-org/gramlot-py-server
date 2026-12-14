@@ -80,8 +80,6 @@ with Django's test client, in a child process configured from its `settings.py`.
 The adapter tests of `tests/django/test_django.py` run with `CsrfViewMiddleware`
 and CSRF checks enabled.
 
-`gramlot django gallery` serves the example gallery with this adapter.
-
 <a id="gp-205-015"></a>
 
 ## 015 · Mounting and options
@@ -167,7 +165,7 @@ Module functions, outside `__all__`:
   with a `ROOT_URLCONF` that holds `Pages(pages, **options).urlpatterns` and runs
   `runserver` without the reloader. The process must not have configured Django
   before.
-- `commands(verbs)`: adds the verbs `new` and `gallery` of `gramlot django`, an
+- `commands(verbs)`: adds the verb `new` of `gramlot django`, an
   entry point of `gramlot_py_server.commands` ([The gramlot command](020-command.md)).
 
 `Pages(pages, *, mount_path="", page_ttl=1800, max_pages=1000,

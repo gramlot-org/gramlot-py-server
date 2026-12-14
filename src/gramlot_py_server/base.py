@@ -18,6 +18,7 @@ write responses.
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import json
 import weakref
@@ -41,9 +42,12 @@ from gramlot.server import (
 )
 
 from .collection_resources import GramlotCollectionResources, _CollectionFileServer
+from .storage import Storage
 
 TEXT = "text/plain; charset=utf-8"
 JSON = "application/json"
+# The RPC answer is one JSONL document (GC-230 §020).
+JSONL = "application/jsonl"
 JAVASCRIPT = "text/javascript; charset=utf-8"
 NO_STORE = "no-store"
 # The runtime and the core themes: the browser may keep them but must revalidate them with ETag.
@@ -98,6 +102,39 @@ class Reply:
     headers: tuple[tuple[str, str], ...]
 
 
+def site_applications(applications: Any, adapter_class: type) -> list[Any]:
+    """Build the applications of a site from their declarations; return them, the longest mount first.
+
+    A site is several applications in one process, each with its pages folder and its mount. A
+    declaration is a mapping with the keys of an application of a Kajenn site recipe:
+
+    - ``code``: the name of the application in the site;
+    - ``pages``: the pages folder;
+    - ``mount``: the prefix of the URLs of the application. ``""`` is the site root. Without ``mount``
+      the prefix is the ``code``;
+    - ``app_class``: a subclass of ``adapter_class``. Without it the application is an ``adapter_class``.
+
+    Each other key is an option of the adapter. ``adapter_class`` takes ``code``: the adapters of
+    Uvicorn, Django, Flask and FastAPI do. The longest mount comes first: a framework that tries
+    its routes in order finds ``/gallery/…`` before the application of the site root.
+    """
+    built = []
+    for declaration in applications:
+        options = dict(declaration)
+        code = options.pop("code")
+        mount = options.pop("mount", None)
+        app_class = options.pop("app_class", adapter_class)
+        if not issubclass(app_class, adapter_class):
+            raise TypeError(f"The app_class of {code!r} must be a subclass of {adapter_class.__name__}")
+        built.append(app_class(options.pop("pages"), code=code,
+                               mount_path=code if mount is None else mount, **options))
+    mounts = [application.mount_path for application in built]
+    for mount in mounts:
+        if mounts.count(mount) > 1:
+            raise ValueError(f"More than one application has the mount {mount or '/'!r}")
+    return sorted(built, key=lambda application: len(application.mount_path), reverse=True)
+
+
 def stored(data: bytes) -> Callable[[], Awaitable[bytes]]:
     """The ``Request.body`` of a framework that has already read the body as ``data``."""
 
@@ -120,8 +157,9 @@ class Adapter:
     relative URLs.
 
     GET and HEAD serve a ``.css`` or ``.js`` file whose real path is below the
-    pages folder: the companions of ``GramlotFileServer`` (stylesheet, page module or
-    ``_aux.js`` with the page ``Logic``) and ``Page.css`` files placed there.
+    pages folder: the companions of ``GramlotFileServer`` (stylesheet, page module, or the
+    automatic JavaScript file that ``Page.js_auto_requires`` names, ``foo.js`` by default)
+    and ``Page.css`` files placed there.
     Every other file of the folder is not served.
 
     ``<path>/index.html`` opens the page ``<path>`` and ``/index.html`` the index,
@@ -161,6 +199,10 @@ class Adapter:
     than the file, answers 304 with no body. The ``ETag`` is computed once for each
     path, modification time and size. The collection files carry a content hash in
     their URL and are served with ``Cache-Control: public, max-age=31536000, immutable``.
+
+    The adapter is the ``application`` of its pages: ``Page.application`` gives the adapter and
+    ``Page.storage`` gives ``storage``. Each adapter has ``code``: the name of the application in its
+    site, or ``None`` for an application with no site. See ``site_applications``.
     """
 
     METHODS = ("GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS")
@@ -189,6 +231,8 @@ class Adapter:
         content_security_policy: str | None = None,
         library_source: str = "cdn",
         assets: dict[str, dict[str, Any]] | None = None,
+        site_icons: dict | None = None,
+        site_icon_directory: str | Path | None = None,
         collections: Any = (),
         reload: bool = False,
         **kwargs: Any,
@@ -206,13 +250,25 @@ class Adapter:
         self.gramlot_server = self.server_class(
             pages, page_ttl=page_ttl, max_pages=max_pages, collections=collections,
             reload=reload, collection_resources=self.collection_resources, library_source=library_source,
+            **({"site_icon_directory": site_icon_directory} if site_icon_directory is not None else {}),
+            **({"site_icons": site_icons} if site_icons is not None else {}),
         )
         self.gramlot_server.initialize_collections()
+        self.gramlot_server.application = self
 
     @property
     def mount_path(self) -> str:
         """The mount prefix: ``/<segments>``, or ``""`` at the root."""
         return self._mount_path
+
+    @functools.cached_property
+    def storage(self) -> Storage:
+        """The storage of the adapter: local folders with a name, added with ``add_mount``.
+
+        A page reaches it as ``self.storage``: ``self.storage.node("lessons:notes.md").read_text()``.
+        The Kajenn adapter gives the storage of the Kajenn server in its place.
+        """
+        return Storage()
 
     def shutdown(self) -> None:
         """Forget every registered page: the adapter calls it when its framework stops."""
@@ -285,6 +341,8 @@ class Adapter:
             return await self.manifest(request)
         if path == server.markdown_url:
             return await self.send_revalidated(request, runtime_asset("gramlot-markdown.js"), JAVASCRIPT)
+        if path == server.inspector_url:
+            return await self.send_revalidated(request, runtime_asset("gramlot-tools-inspector.js"), JAVASCRIPT)
         if path == server.runtime_url:
             return await self.send_revalidated(request, runtime_asset(), JAVASCRIPT)
         theme = server.theme_file(path)
@@ -373,6 +431,9 @@ class Adapter:
         body = b"" if request.method == "HEAD" else json.dumps(manifest).encode()
         return self.reply(200, body, "application/manifest+json")
 
+    async def _close_page(self, page_id, owner):
+        self.gramlot_server.close_page(page_id, owner=owner)
+
     async def operate(self, request: Request) -> Reply:
         """The rpc and close requests: ``POST`` of ``application/json`` only."""
         if request.method != "POST":
@@ -389,13 +450,14 @@ class Adapter:
                 result = await server.call(text, owner=request.owner, identity=request.identity)
             except InvalidRequest:
                 return self.reply(400, "Invalid envelope")
-            return self.reply(200, result, JSON)
+            return self.reply(200, result, JSONL, headers=(("X-TYTX-Transport", "jsonl"),))
         try:
-            server.close(text, owner=request.owner)
+            page_id = server.close_page_id(text)
+            await self._close_page(page_id, request.owner)
         except InvalidRequest:
             return self.reply(400, "Invalid JSON request")
         if server._uploads is not None:
-            await server._uploads.close_page(json.loads(text)["pageId"], request.owner)
+            await server._uploads.close_page(page_id, request.owner)
         return self.reply(200, json.dumps({"ok": True}), JSON)
 
     async def page(self, request: Request) -> Reply:

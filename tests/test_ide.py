@@ -5,7 +5,7 @@ from http.cookiejar import CookieJar
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 import pytest
-from genro_tytx import from_tytx
+from rpc_checks import server_message
 from gramlot.server import GramlotFileServer
 from gramlot_py_server.gallery import stage_tools
 from gramlot_py_server.ide import stage_ide
@@ -30,7 +30,7 @@ def test_document_rpc_enforces_root_and_remote_edit(tmp_path, framework, remote_
         def call(method, **params):
             request = Request(url + "/gramlot/rpc", data=envelope(page_id, method, params, "data").encode(),
                               headers={"Content-Type": "application/json"})
-            return from_tytx(client.open(request).read().decode())
+            return server_message(client.open(request).read().decode())
         document = call("document_read", root=str(documents), path="sample.py")["value"]
         assert document["writable"] is remote_edit
         assert call("workspace_open", root=str(tmp_path))["error"]["name"] == "PermissionError"
@@ -69,6 +69,22 @@ def test_ide_staging_rejects_invalid_roots_and_existing_pages(tmp_path):
     stage_ide(pages, roots=[documents])
     with pytest.raises(FileExistsError):
         stage_ide(pages, roots=[documents])
+    (pages / "index.py").unlink()
+    with pytest.raises(FileExistsError):
+        stage_ide(pages, roots=[documents])
+
+
+def test_ide_logic_is_the_automatic_file_of_the_page(tmp_path):
+    """The core loads the file of ``Page.js_auto_requires`` as the page Logic: ``index.js``."""
+    documents = tmp_path / "docs"
+    documents.mkdir()
+    pages = tmp_path / "pages"
+    stage_ide(pages, roots=[documents])
+    assert (pages / "index.js").read_text() == 'export {IdeLogic as Logic} from "@gramlot/gramlot";\n'
+    assert not (pages / "index_aux.js").exists()
+    server = GramlotFileServer(pages)
+    resources = server.resolve_resources("index", server.resolve_page("index"))
+    assert resources["js"] == [{"url": "/index.js", "group": None}]
 
 
 def test_gallery_copies_documents_without_installation_caches(tmp_path, monkeypatch):

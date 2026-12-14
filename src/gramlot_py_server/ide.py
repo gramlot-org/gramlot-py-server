@@ -5,6 +5,9 @@ from pathlib import Path
 def stage_ide(pages, *, roots, remote_edit=False):
     """Write a page and Logic companion using the verified built-in collections.
 
+    The companion is ``index.js``: the core loads the file of ``Page.js_auto_requires``
+    (default ``{page}``) as the automatic JavaScript file of the page.
+
     Only the configured roots are readable. Remote Edit permits explicit saves;
     it does not enable executing edited Python or native document compilers.
     """
@@ -13,7 +16,7 @@ def stage_ide(pages, *, roots, remote_edit=False):
     roots = tuple(str(Path(root).resolve(strict=True)) for root in roots)
     if not roots or any(not Path(root).is_dir() for root in roots):
         raise ValueError("The IDE requires at least one allowed directory")
-    if any((pages / name).exists() for name in ("index.py", "index_aux.js")):
+    if any((pages / name).exists() for name in ("index.py", "index.js")):
         raise FileExistsError("IDE staging would overwrite an existing page")
     (pages / "index.py").write_text(
         'from gramlot.page import IdePage\n'
@@ -29,5 +32,5 @@ def stage_ide(pages, *, roots, remote_edit=False):
         '    gramlots = [inputs, layout, tree, editors, typst, drawing, uploads]\n'
         f'    filesystem_roots = {roots!r}\n'
         f'    remote_edit = {bool(remote_edit)!r}\n', encoding="utf-8")
-    (pages / "index_aux.js").write_text(
+    (pages / "index.js").write_text(
         'export {IdeLogic as Logic} from "@gramlot/gramlot";\n', encoding="utf-8")

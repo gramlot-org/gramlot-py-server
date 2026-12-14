@@ -1,5 +1,5 @@
 """Model caption defaults and explicit overrides over actual Asqueel queries."""
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 
 import pytest
 from asqueel import AsqueelDb, SqlDatabaseConfig
@@ -19,12 +19,12 @@ def caption_database(caption_field=None):
     table.formulaColumn('display', sql_formula="$name || ' (' || $code || ')'", dtype='T')
     shared = AsqueelDb(config)
     try:
-        with closing(shared.session()) as session:
-            session.execute('CREATE TABLE customer (id INTEGER PRIMARY KEY, name TEXT, code TEXT)').close()
-            session.table('demo.customer').sql_insert([
+        with shared.open() as mydb:
+            mydb.execute('CREATE TABLE customer (id INTEGER PRIMARY KEY, name TEXT, code TEXT)').close()
+            mydb.table('demo.customer').sql_insert([
                 {'id':0, 'name':'Zoe', 'code':'A01'},
                 {'id':1, 'name':'Ada', 'code':'Z02'}])
-            session.commit()
+            mydb.commit()
         yield shared
     finally:
         shared.close()

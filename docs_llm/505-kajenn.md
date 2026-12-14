@@ -21,7 +21,7 @@ Block ID: **GP-505-005**.
 python -m pip install "gramlot-py-server[kajenn]"
 ```
 
-The extra `kajenn` installs `kajenn>=0.6.0`, which provides the command
+The extra `kajenn` installs `kajenn`, which provides the command
 `kajenn`.
 
 <a id="gp-505-010"></a>
@@ -74,8 +74,6 @@ text `Hello, Ada`. It has no inline code, so the project sends the strict
 profile. Without `--port`, Kajenn binds this configuration to a free port
 and the server log prints it. The test `tests/kajenn/test_kajenn_project.py`
 creates the project and serves it through a Kajenn `AsgiServer`.
-
-`gramlot kajenn gallery` serves the example gallery with this adapter.
 
 <a id="gp-505-015"></a>
 
@@ -169,7 +167,7 @@ Module functions, outside `__all__`:
 - `serve(pages, *, host="127.0.0.1", port=8000, mount_path="", **options)`:
   declares an `Application` with the Kajenn mount `mount_path` in a Kajenn site
   and serves it; an empty `mount_path` puts it at the site root.
-- `commands(verbs)`: adds the verbs `new` and `gallery` of `gramlot kajenn`, an
+- `commands(verbs)`: adds the verb `new` of `gramlot kajenn`, an
   entry point of `gramlot_py_server.commands` ([The gramlot command](020-command.md)).
 
 `Application(pages, *, page_ttl=1800, max_pages=1000,
@@ -373,14 +371,11 @@ is resolved at the handshake, as in Kajenn's own WebSocket service. An owner coo
 alone does not authenticate a user. Kajenn's required application handshake cookie,
 when configured, must also be present.
 
-The WebSocket option is off by default. For the optional PageStore catalogue:
-
-```sh
-gramlot kajenn gallery --mount /py --websocket --catalog /path/to/catalog.json /path/to/pages
-```
-
-Use the catalogue and pages from `gramlot_examples/trials/page_store` in the
-installed examples package. The ordinary gallery catalogue is unchanged. The
+The WebSocket option is off by default. For the PageStore lessons, give the
+catalogue and pages from `gramlot_examples/advanced_gallery` in the installed
+examples package to `gramlot_py_server.gallery.stage`. Then serve the staged
+pages with `websocket=True`. That catalogue is the common catalogue of the
+Advanced gallery: it replaces the ordinary gallery catalogue. The
 same channel contract is tested on Uvicorn and Kajenn; real-browser tests cover
 nested iframe/popup routing, publication metadata and recursive closure. Stores
 remain process-local and are closed when their primary connection is lost;
@@ -400,8 +395,9 @@ for controllers. A failure of the task closes the page (GP-010 §050).
 Block ID: **GP-505-040**.
 
 Page and PageStore expose `db(name=None)` and `async_db(name=None)`. The adapter
-passes these calls to its Kajenn application, using Kajenn's default-database
-selection and named databases unchanged. The result is the backend's own object;
+passes these calls to `get_db(name)` and `get_async_db(name)` of its Kajenn
+application (Kajenn 0.10.3 or later). Kajenn's default-database selection and
+named databases stay unchanged. The result is the backend's own object;
 Gramlot adds no ORM, query translation, automatic commit or database selector.
 An unconfigured database raises Kajenn's error. Hosts without database access
 raise an explicit error from these methods.
@@ -489,11 +485,21 @@ PageStore or return it to the client. Commit writes explicitly; rollback and
 close follow the backend's transaction semantics. In particular, Django defaults
 to autocommit: a caller requiring rollback must open an explicit transaction.
 
-Synchronous operations are serialized within this application to protect its
-live Bags. Asynchronous Page methods release that gate while awaiting, so their
-RPCs can complete independently. A cancelled synchronous worker is drained before
-its resources are released; cancellation does not interrupt Python threads or
-undo a database commit.
+Independent requests may use the pool concurrently, including requests for
+the same page. A store context protects the entire destination Bag, even when
+the caller selects a branch. WebSocket changes and synchronous store controllers
+use the same lock. Closing a page waits for its active synchronous workers and
+store access. Cancellation drains a running worker before releasing its resources.
+It cannot interrupt a Python thread or undo a database commit.
+
+Use `with self.page_store(path="draft") as draft:` inside a synchronous
+endpoint. Use `async with` inside a coroutine. An optional first argument
+selects a page belonging to the same owner. Kajenn SPA also provides
+`self.connection_store(path=...)` for a visit and `self.user_store(path=...)`
+for its current principal, resolved through the SPA registry on each access.
+Keep mutable state in these stores even when the Page instance is reused.
+Changes propagate during the context and survive an exception. Keep the
+context short and release it before unrelated I/O.
 
 Qualification uses actual SQLite databases with all three handlers. Asqueel
 and SQLAlchemy have tested asynchronous views. Django's handler rejects
@@ -561,10 +567,10 @@ local development increment and do not constitute a release or deployment.
 
 Block ID: **GP-505-050**.
 
-- Entry point: `gramlot_py_server.kajennspa.Application`. Install `gramlot-py-server[kajennspa]>=0.3.32`. Dependency floors: Kajenn 0.10.1 and Gramlot 0.3.41.
+- Entry point: `gramlot_py_server.kajennspa.Application`. Install `gramlot-py-server[kajennspa]` to include the Kajenn adapter.
 - Mount: `cfg.applications().application(code="demo", app_class=Application, pages=folder)` serves the folder under `/demo/pages/`. Select another segment with `branch`. Use `self.add_pages(name, folder)` in an application subclass to add a sibling dispatcher. Kajenn typed routes may coexist with them.
 - Page contract: export a subclass of `gramlot_py_server.kajennspa.Page` named `Page`. Each logical page has one ID for bootstrap, RPC and the native Gramlot channel. Kajenn owns the browser session and connection identity.
-- Lifetime: application `persistent=True` reuses the page instance. Page class `persistent` overrides the application setting. A fresh instance can read the same `self.store` until page close, expiry or process shutdown. Application-defined storage supplies durability across process restarts.
+- Lifetime: application `persistent=True` reuses the page instance. Page class `persistent` overrides the application setting. A fresh instance can access the same Bag through `self.page_store()` until page close, expiry or process shutdown. Application-defined storage supplies durability across process restarts.
 - Data: `Page.store` returns the Gramlot PageStore. Use `shared_store` and `bind_path` within a dispatcher. The recipe supplies the authorization callback. Set `writable=True` for client writes.
 - Identity: on a verified guest-to-user transition the adapter unbinds shared paths for each page. A subclass of `gramlot_py_server.kajennspa.PageStore` may implement `on_user_changed(previous, current)` to install new bindings. Request identity is available during RPC as `page.request_identity`.
 - Transport: a store socket can disconnect and reopen for the same live page and session. Explicit page close releases its store. A credential change invalidates the previous channel on its next frame. Placement may be local or `spawner="subprocess"`.

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import re
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -15,14 +16,35 @@ from genro_toolbox import tags_match
 from .collection_resources import _CollectionFileServer
 from kajenn import RoutedApplication
 from kajenn.exceptions import HTTPException, WebSocketDisconnect
+from kajenn.middleware.session import SessionMiddleware
 from kajenn.websocket import WebSocket
 
 from gramlot_py_server import base
 from gramlot_py_server.asgi_upload import _AsgiUploadAdapter
 from gramlot_py_server.store_channel import _StoreChannel
 from gramlot_py_server.terminal_channel import _TerminalChannel
-from gramlot_py_server.gallery import add_gallery
 from gramlot_py_server.scaffold import add_new
+
+#: The URL, below the mount, of the ServerAdapter module that opens the site's login dialog.
+LOGIN_MODULE = "/gramlot/kajenn-login.js"
+
+
+class _KajennDatabases:
+    """Gramlot's database access (``db(name)``, ``async_db(name)``) on a Kajenn application.
+
+    Gramlot copies this object to each Page and PageStore as ``_database_access``.
+    A Kajenn application gives ``db`` and ``async_db`` as properties for the default
+    database. This object selects a database by name with ``get_db`` and ``get_async_db``.
+    """
+
+    def __init__(self, application):
+        self.application = application
+
+    def db(self, name=None):
+        return self.application.get_db(name)
+
+    def async_db(self, name=None):
+        return self.application.get_async_db(name)
 
 
 class _KajennFileServer(_CollectionFileServer):
@@ -34,19 +56,32 @@ class _KajennFileServer(_CollectionFileServer):
     server keeps no identity: HTTP supplies it per request, WebSocket at handshake.
     """
 
+    async def _run(self, request, owner, identity, response):
+        execution = self._kajenn_operations._execution
+        token = execution.set((owner, request["pageId"]))
+        try:
+            return await super()._run(request, owner, identity, response)
+        finally:
+            execution.reset(token)
+
     async def _invoke(self, function, *args, **kwargs):
-        return await self._database_access._invoke_page(function, *args, **kwargs)
+        return await self._kajenn_operations._invoke_page(function, *args, **kwargs)
 
     async def _invoke_store(self, function, *args, **kwargs):
         """``PageStore.run_sync`` from the page's task: a registered Kajenn operation, as
         for the store channel, then ``_invoke_page`` (pool and database release)."""
-        async with self._database_access._store_request():
+        async with self._kajenn_operations._store_request():
             return await self._invoke(function, *args, **kwargs)
 
     @property
     def capabilities(self) -> list[str]:
         """Announce auth alongside the capabilities installed by this host."""
         return ["auth", *super().capabilities]
+
+    @property
+    def server_adapter(self):
+        """``LOGIN_MODULE`` when the site serves a login dialog (``Application.login_settings``), else None."""
+        return LOGIN_MODULE if self._kajenn_operations.login_settings is not None else None
 
     def evaluate_auth(self, rule, *, owner, identity):
         """``None`` when the tags of the avatar ``identity`` satisfy ``rule``, else
@@ -59,30 +94,47 @@ class _KajennFileServer(_CollectionFileServer):
 
 
 class _KajennOperations:
-    """Serialize store callbacks and release databases on their owning worker."""
+    """Bind the execution to its request. Live Bags are guarded by their stores."""
 
-    def _init_operations(self, lock=None):
-        self._operation_lock = lock if lock is not None else asyncio.Lock()
+    def _init_operations(self):
         self._execution = ContextVar("gramlot_kajenn_execution", default=None)
+        self._page_workers = {}
+
+    async def _close_page(self, page_id, owner):
+        """Drain this page's pool jobs without serializing independent requests."""
+        key = (owner, page_id)
+        server = self.gramlot_server
+        while True:
+            if workers := self._page_workers.get(key):
+                await asyncio.wait(tuple(workers))
+                continue
+            record = server._pages.get(page_id)
+            if record is None or record[2] != owner:
+                return
+            store = server._page_stores.get(page_id)
+            if store is None:
+                return await super()._close_page(page_id, owner)
+            async with store.lock:
+                if key not in self._page_workers:
+                    return await super()._close_page(page_id, owner)
 
     @asynccontextmanager
     async def _operation(self, *, register=False):
-        async with self._operation_lock:
-            token = self._execution.set(True)
-            call = self.server.requests.register({
-                "type": "websocket", "path": self.mount_path + "/gramlot/store",
-            }) if register else None
+        token = self._execution.set(True)
+        call = self.server.requests.register({
+            "type": "websocket", "path": self.mount_path + "/gramlot/store",
+        }) if register else None
+        try:
+            yield
+        finally:
             try:
-                yield
+                if call is not None:
+                    try:
+                        await call.run_cleanups()
+                    finally:
+                        self.server.requests.unregister(call)
             finally:
-                try:
-                    if call is not None:
-                        try:
-                            await call.run_cleanups()
-                        finally:
-                            self.server.requests.unregister(call)
-                finally:
-                    self._execution.reset(token)
+                self._execution.reset(token)
 
     def _store_request(self):
         return self._operation(register=True)
@@ -100,25 +152,23 @@ class _KajennOperations:
                 finally:
                     self.server.release_databases(self.server.requests.current)
             worker = asyncio.create_task(self.server.run_sync(run))
+            key = self._execution.get()
+            if isinstance(key, tuple):
+                self._page_workers.setdefault(key, set()).add(worker)
             try:
                 result = await asyncio.shield(worker)
             except asyncio.CancelledError:
                 # A Python worker cannot be interrupted; drain it before releasing
-                # its operation and allowing another mutation of the live Bags.
+                # its request resources or a delegated store lock.
                 await self._drain(asyncio.gather(worker, return_exceptions=True))
                 raise
-        if not inspect.isawaitable(result):
-            return result
-        self._operation_lock.release()
-        try:
-            return await result
-        finally:
-            waiter = asyncio.create_task(self._operation_lock.acquire())
-            try:
-                await asyncio.shield(waiter)
-            except asyncio.CancelledError:
-                await self._drain(waiter)
-                raise
+            finally:
+                if isinstance(key, tuple):
+                    workers = self._page_workers[key]
+                    workers.remove(worker)
+                    if not workers:
+                        del self._page_workers[key]
+        return await result if inspect.isawaitable(result) else result
 
     @staticmethod
     async def _drain(task):
@@ -147,6 +197,8 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
     alike; the application tells them apart by the ASGI ``raw_path``.
     An empty ``mount`` puts the application at the site root, without prefix.
 
+    The application is the ``application`` of its pages: ``Page.storage`` gives ``storage``.
+
     The HTTP rules, the same in every adapter, are those of ``gramlot_py_server.base``.
     """
 
@@ -156,7 +208,8 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
         if mount_path is not None:
             raise TypeError("mount_path is the mount of the Kajenn application: declare mount in the site recipe")
         super().__init__(pages, **options)
-        self.gramlot_server._database_access = self
+        self.gramlot_server._kajenn_operations = self
+        self.gramlot_server._database_access = _KajennDatabases(self)
         self._init_operations()
         self._init_uploads()
         self._store_channel = _StoreChannel(self.gramlot_server, self.gramlot_server._invoke, self._store_request)
@@ -169,6 +222,14 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
     def mount_path(self) -> str:
         """The mount prefix of the browser URLs: ``/<mount>``, or ``""`` at the site root."""
         return f"/{self.mount}" if self.mount else ""
+
+    @property
+    def storage(self):
+        """The storage of the Kajenn server: the mounts of the ``storage`` section of the site recipe.
+
+        A page reaches it as ``self.storage``: ``self.storage.node("lessons:notes.md").read_text()``.
+        """
+        return self.server.storage
 
     async def __call__(self, scope, receive, send):
         # Kajenn removes the mount before dispatch. Its routed request would
@@ -187,6 +248,24 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
         await self.authenticate_scope(scope)
         return scope["auth"]
 
+    @property
+    def login_settings(self) -> dict | None:
+        """``{dialogUrl, logoutUrl}`` when the site's ``_auth`` application serves a login dialog, else None.
+
+        The ``_auth`` application names its dialog in ``login_dialog_url``. An ``_auth`` application
+        without that attribute (Kajenn before 0.10.2), or with the value None, serves no dialog.
+        """
+        auth = self.server.applications.get("_auth") if self.server is not None else None
+        url = getattr(auth, "login_dialog_url", None)
+        if url is None:
+            return None
+        return {"dialogUrl": url, "logoutUrl": f"/{auth.mount}/logout"}
+
+    def login_module(self) -> str:
+        """The text of ``kajenn_login.js`` with the login settings of the site."""
+        text = (Path(__file__).parent / "kajenn_login.js").read_text()
+        return text.replace("__KAJENN_LOGIN_SETTINGS__", json.dumps(self.login_settings))
+
     @route(media_type="text/html")
     async def index(self, *segments, _request, body_raw=None, **_query):
         """Every URL below the mount.
@@ -195,7 +274,9 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
         omit an explicit "index" selector, so they cannot identify the file path.
         """
         query = _request.scope.get("query_string", b"").decode("latin-1")
-        if self.mount and _request.scope.get("raw_path") == f"/{self.mount}".encode():
+        if _request.path == LOGIN_MODULE and self.login_settings is not None:
+            reply = self.page_module(_request.method)
+        elif self.mount and _request.scope.get("raw_path") == f"/{self.mount}".encode():
             reply = self.redirect(query)
         else:
             async with self._operation():
@@ -214,6 +295,12 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
             _request.response.set_header(name, value)
         _request.response.status_code = reply.status
         return self.result_wrapper(reply.body, media_type=reply.content_type)
+
+    def page_module(self, method: str):
+        """The reply of ``LOGIN_MODULE``: GET only, never stored."""
+        if method != "GET":
+            return self.refuse("GET")
+        return self.reply(200, self.login_module(), "text/javascript; charset=utf-8", cache_control="no-cache")
 
     @staticmethod
     def raw_header(request, name: bytes) -> str:
@@ -234,7 +321,7 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
             await socket.refuse(1008, "connection cookie required")
             return
         try:
-            identity = await self.server.authenticate(scope)
+            identity = await self.socket_identity(scope)
         except HTTPException:
             await socket.refuse(1008, "unauthorized")
             return
@@ -250,10 +337,32 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
             await self._store_channel.serve(
                 socket, scope, owner=socket.cookies.get(self.OWNER_COOKIE),
                 path="/gramlot/store", disconnect_error=WebSocketDisconnect,
-                identity=identity,
+                identity=identity, resolve_identity=lambda: self.call_identity(scope),
             )
         finally:
             self.server.websockets.unregister(socket)
+
+    async def socket_identity(self, scope):
+        """The identity of a socket scope now: its credential, else the session of its cookie token.
+
+        The session middleware never sees a socket scope: the session is read from that middleware for
+        the cookie token the handshake sent. A login renews the token and a logout deletes the session,
+        so after either the token of the handshake leads to no session.
+        """
+        layer = self.server.get_middleware(SessionMiddleware)
+        scope["session"] = layer.get_session(scope) if layer is not None else None
+        return await self.server.authenticate(scope)
+
+    async def call_identity(self, scope):
+        """The identity of one call on the socket ``scope``: ``socket_identity``, None when refused.
+
+        Each RPC call on the store channel reads it again, so a logout, a revoked credential or a
+        changed permission applies to an open socket from its next call.
+        """
+        try:
+            return await self.socket_identity(scope)
+        except HTTPException:
+            return None
 
     async def read_body(self, body_raw: bytes | None) -> bytes:
         """The raw request body, which the site recipe must declare with ``request(body="raw")``."""
@@ -290,7 +399,6 @@ def serve(pages: str | Path, *, host: str = "127.0.0.1", port: int = 8000, mount
 def commands(verbs) -> None:
     """The verbs of ``gramlot kajenn``: an entry point of ``gramlot_py_server.commands``."""
     add_new(verbs, "kajenn", start="kajenn serve config.py --port 8000", url="http://127.0.0.1:8000/pages/")
-    add_gallery(verbs, "kajenn", serve)
 
 
 __all__ = ["Application"]

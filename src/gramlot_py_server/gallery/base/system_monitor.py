@@ -13,19 +13,20 @@ def main():
     parser.add_argument(
         "--gallery",
         action="store_true",
-        help="Open the lesson with explanation and Python source",
+        help="Open the Advanced gallery: it has the lesson with explanation and Python source",
     )
     args = parser.parse_args()
     page = files("gramlot_examples").joinpath(
-        "base/pages/10-realtime/system_analysis.py"
+        "advanced_gallery/pages/10-realtime/system_analysis.py"
     )
     with TemporaryDirectory(prefix="gramlot-system-") as folder:
         if args.gallery:
             from gramlot_py_server.gallery import stage
 
             examples = Path(str(files("gramlot_examples")))
+            # The lesson is in the catalogue of the Advanced gallery.
             catalogs = [
-                (examples / "base/system-monitor-catalog.json", examples / "base/pages")
+                (examples / "advanced_gallery/catalog.json", examples / "advanced_gallery/pages")
             ]
             assets = stage(Path(folder), catalogs, "")
             serve(

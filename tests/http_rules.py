@@ -60,3 +60,14 @@ def check_owner_cookie(cookie, path):
     assert morsel["samesite"].lower() == "lax"
     assert morsel["max-age"] == "" and morsel["expires"] == ""
     return morsel.value
+
+
+def standard_css(mount):
+    """The base theme followed by the styles shipped with the installed standard collections."""
+    from gramlot.collection import standard_collections
+
+    return [
+        f"{mount}/themes/gramlot-base/theme.css",
+        *(f"{mount}/gramlot/collections/{item.name}/{item.build_id[7:]}/{path}"
+          for item in standard_collections() for path in item.css),
+    ]

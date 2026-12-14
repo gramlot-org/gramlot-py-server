@@ -4,7 +4,7 @@
 
 ```sh
 python -m venv .venv
-.venv/bin/pip install "gramlot>=0.5.0,<0.6.0" -e ".[uvicorn,django,flask,fastapi,kajenn,gallery,test]"
+.venv/bin/pip install --upgrade gramlot -e ".[uvicorn,django,flask,fastapi,kajenn,gallery,test]"
 .venv/bin/pip install ruff mypy      # lint and type checks, configured in pyproject.toml
 .venv/bin/pip install -e ".[docs]"   # documentation only
 git config core.hooksPath hooks
@@ -33,7 +33,6 @@ Browser checks, with Node.js 22 and Playwright (`PLAYWRIGHT_ENTRY` is the path o
 
 ```sh
 node scripts/verify_browser.mjs .venv/bin/python "$PLAYWRIGHT_ENTRY" chromium webkit
-node scripts/verify_gallery_browser.mjs .venv/bin/python "$PLAYWRIGHT_ENTRY" chromium webkit
 .venv/bin/python -m build --wheel -o dist .
 .venv/bin/python scripts/verify_install.py django dist/gramlot_py_server-*.whl "$PLAYWRIGHT_ENTRY"
 ```

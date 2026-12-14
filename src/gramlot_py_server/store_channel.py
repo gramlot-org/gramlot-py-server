@@ -2,12 +2,14 @@
 """Shared Gramlot channel rules; each adapter owns its native socket."""
 
 import asyncio
+import json
 import logging
 import threading
 from contextlib import nullcontext
 from urllib.parse import parse_qs, urlsplit
 
 from genro_tytx import from_tytx, to_tytx
+from gramlot.documents import ENVELOPE_KEY, is_answer
 from gramlot.server import PageExpired
 
 
@@ -18,6 +20,22 @@ def same_origin(scope, headers):
     return origin.scheme == scheme and origin.netloc == headers.get(b"host", b"").decode("ascii")
 
 
+def with_page_id(wire, target):
+    """The server text ``wire`` with ``pageId`` set to ``target``.
+
+    An RPC answer (GC-230 §020) changes only its envelope line: its Bag blocks stay byte for
+    byte. Any other message (a push of the PageStore) is one TYTX value. The answers of
+    ``GramlotServer.call`` and ``prepare_publish`` start with the envelope line.
+    """
+    # The core has no function that replaces the envelope line of an answer: a core candidate.
+    envelope_line, newline, blocks = wire.partition("\n")
+    if not is_answer(envelope_line):
+        return to_tytx(dict(from_tytx(wire), pageId=target))
+    header = json.loads(envelope_line)
+    header[ENVELOPE_KEY]["pageId"] = target
+    return json.dumps(header, ensure_ascii=False, separators=(",", ":")) + newline + blocks
+
+
 class _StoreChannel:
     def __init__(self, server, invoke, request_context=nullcontext, *, keep_pages_on_disconnect=False):
         self.gramlot_server = server
@@ -26,8 +44,17 @@ class _StoreChannel:
         self.invoke = invoke
         self._store_channels = {}
 
-    async def serve(self, socket, scope, *, owner, path, disconnect_error, identity=None):
-        """One primary socket multiplexes owned page stores and asynchronous RPC."""
+    async def _invoke_locked(self, store, function, *args):
+        """Wait without occupying a worker, then lend ownership to that one invocation."""
+        async with store.lock:
+            return await self.invoke(store.lock.delegate(function), *args)
+
+    async def serve(self, socket, scope, *, owner, path, disconnect_error, identity=None, resolve_identity=None):
+        """One primary socket multiplexes owned page stores and asynchronous RPC.
+
+        ``identity`` is the identity of every RPC call. A host that gives ``resolve_identity``, an async
+        callable with no argument, has it called for each RPC call instead: the call runs with its answer.
+        """
         async with self.request_context():
             headers = {key.lower(): value for key, value in scope.get("headers", [])}
             try:
@@ -64,19 +91,19 @@ class _StoreChannel:
                     self.gramlot_server.disconnect_page_channel(target, owner=owner)
                 else:
                     self.gramlot_server.close_page(target, owner=owner)
-            await self.invoke(close)
+            await self._invoke_locked(target_store, close)
             self._store_channels.pop(target, None)
 
-        async def enqueue(wire):
-            outgoing.put_nowait(wire)
+        async def enqueue(message):
+            outgoing.put_nowait(message)
 
         def deliver(wire, target):
             # Freeze Data in its execution thread before scheduling delivery.
-            wire = to_tytx(dict(from_tytx(wire), pageId=target))
+            message = (target, with_page_id(wire, target))
             if threading.get_ident() == loop_thread:
-                outgoing.put_nowait(wire)
+                outgoing.put_nowait(message)
             else:
-                asyncio.run_coroutine_threadsafe(enqueue(wire), loop).result()
+                asyncio.run_coroutine_threadsafe(enqueue(message), loop).result()
 
         def live_store(target):
             try:
@@ -85,7 +112,7 @@ class _StoreChannel:
                 if target == page_id:
                     raise
                 # An HTTP close beacon may arrive before the parent's detach.
-                outgoing.put_nowait(to_tytx(dict(op="closed", pageId=target)))
+                outgoing.put_nowait((target, to_tytx(dict(op="closed", pageId=target))))
                 return None
 
         send_lock = asyncio.Lock()
@@ -97,8 +124,8 @@ class _StoreChannel:
         async def write_updates():
             # Drain frozen deltas while the reader awaits application processing.
             while True:
-                wire = await outgoing.get()
-                if from_tytx(wire)["pageId"] in pages:
+                target, wire = await outgoing.get()
+                if target in pages:
                     await send_text(wire)
 
         incoming = writer = None
@@ -164,10 +191,10 @@ class _StoreChannel:
                             raise ValueError("Invalid or duplicate publication ID")
                         wire, dispatch = self.gramlot_server.prepare_publish(text, owner=owner)
                         # Send acceptance before entering application code, not merely enqueue it.
-                        await send_text(to_tytx(dict(from_tytx(wire), pageId=target)))
+                        await send_text(with_page_id(wire, target))
                         if dispatch is not None:
                             try:
-                                await self.invoke(dispatch)
+                                await self._invoke_locked(dispatch.store, dispatch)
                             except asyncio.QueueFull:
                                 raise
                             except Exception:
@@ -189,7 +216,8 @@ class _StoreChannel:
                                 raise ValueError("Duplicate RPC ID")
                             if len(calls) >= 256:
                                 raise ValueError("Too many concurrent RPC calls")
-                            calls[key] = asyncio.create_task(self._call(text, owner=owner, identity=identity))
+                            calls[key] = asyncio.create_task(self._call(
+                                text, owner=owner, identity=identity, resolve_identity=resolve_identity))
                         incoming = asyncio.create_task(socket.receive_text())
                         continue
                     binders = pages[target][1]
@@ -197,15 +225,18 @@ class _StoreChannel:
                     if not isinstance(binder_id, str) or not binder_id:
                         raise ValueError("Missing binder ID")
                     if operation == "subscribe":
-                        await self.invoke(store.subscribe, binder_id, message["path"], lambda wire, target=target: deliver(wire, target))
+                        await self._invoke_locked(
+                            store, store.subscribe, binder_id, message["path"],
+                            lambda wire, target=target: deliver(wire, target),
+                        )
                         binders.add(binder_id)
                     elif binder_id not in binders:
                         raise ValueError("Unknown subscription")
                     elif operation == "unsubscribe":
-                        await self.invoke(store.unsubscribe, binder_id)
+                        await self._invoke_locked(store, store.unsubscribe, binder_id)
                         binders.remove(binder_id)
                     elif operation == "change":
-                        await self.invoke(store.change, binder_id, message)
+                        await self._invoke_locked(store, store.change, binder_id, message)
                     else:
                         raise ValueError("Unknown store operation")
                     incoming = asyncio.create_task(socket.receive_text())
@@ -227,6 +258,8 @@ class _StoreChannel:
                 for target in list(pages):
                     await detach(target, disconnect=True)
 
-    async def _call(self, text, *, owner, identity):
+    async def _call(self, text, *, owner, identity, resolve_identity=None):
         async with self.request_context():
+            if resolve_identity is not None:
+                identity = await resolve_identity()
             return await self.gramlot_server.call(text, owner=owner, identity=identity)

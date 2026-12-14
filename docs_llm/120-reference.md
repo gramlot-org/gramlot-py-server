@@ -18,13 +18,13 @@ Module functions, outside `__all__`:
 
 - `serve(pages, *, host="127.0.0.1", port=8000, **options)`: runs Uvicorn with
   `create_application(pages, **options)` until it stops. Uvicorn must be installed.
-- `commands(verbs)`: adds the verbs `new` and `gallery` of `gramlot uvicorn`, an
+- `commands(verbs)`: adds the verb `new` of `gramlot uvicorn`, an
   entry point of `gramlot_py_server.commands` ([The gramlot command](020-command.md)).
 
 - `create_application(pages, **options) -> Application`: builds the
   application. `options` are those of `Application`.
 - `Application(pages, *, mount_path="", page_ttl=1800, max_pages=1000,
-  content_security_policy=None, library_source="cdn", assets=None, collections=())`:
+  content_security_policy=None, library_source="cdn", assets=None, site_icons=None, site_icon_directory=None, collections=())`:
   the ASGI callable,
   a subclass of `gramlot_py_server.base.Adapter` (section 020). It handles the
   `http` and `lifespan` scopes. Any other scope type raises `ValueError`
@@ -35,6 +35,8 @@ Module functions, outside `__all__`:
   - `mount_path`: the normalized prefix (`""` or `/py`).
   - `content_security_policy`: the configured policy or `None`.
   - `assets`: the map of URLs to files, `{}` when not given.
+  - `site_icons`: the initial icon selection with `sets`, `names` and `assets`.
+  - `site_icon_directory`: private directory for shared site selections and per-theme icon presets.
   - `shutdown()`: forgets every open page.
 
 The adapter does not expose the option `css_theme` of `GramlotServer`: the base
@@ -78,7 +80,7 @@ immutable`. Error bodies are plain text.
 | `GET`, `HEAD /<file>.css`, `/<file>.js` | 200 `text/css` or `text/javascript` when the real path is below the pages folder; 404 `Not found` otherwise |
 | `GET`, `HEAD /app.webmanifest` | 200 `application/manifest+json` for an installable root page; 404 `Not found` otherwise |
 | other methods on the runtime, themes, assets, companions and `/app.webmanifest` | 405, `Allow: GET, HEAD` |
-| `POST /gramlot/rpc` | body: the request envelope `{"id", "pageId", "contentType", "name", "params"}` as TYTX JSON text, passed to `GramlotServer.call`; 200 `application/json`, the response envelope `{"id", "contentType", "value"}` or `{"id", "contentType", "error": {"code", "name", "message"}}`; 400 `Invalid envelope` when `call` raises `InvalidRequest` |
+| `POST /gramlot/rpc` | body: the request envelope `{"id", "pageId", "contentType", "name", "params"}` as TYTX JSON text, passed to `GramlotServer.call`; 200 `application/jsonl` with `X-TYTX-Transport: jsonl`, the RPC answer as one JSONL document (GC-230 §020): line 1 is the envelope `{"__envelope": {"id", "contentType", "value" or "error", "__blocks"}}`, then `__blocks` Bag blocks (`.tytxl`); 400 `Invalid envelope` when `call` raises `InvalidRequest` |
 | `POST /gramlot/close` | body `{"pageId": "…"}`; 200 `{"ok": true}`; 400 `Invalid JSON request` otherwise |
 | other methods on `/gramlot/*` | 405, `Allow: POST` |
 
@@ -109,7 +111,7 @@ runtime URL, and one `<script type="module" nonce="…">`. The script imports `P
 the runtime URL and runs it with
 `{"config": {"pageId", "rpcUrl", "closeUrl", "rootId", "capabilities", "nameSyntax"},
 "resources": {"css": [url…], "js": [{"url", "group"}…]}}`. `config` also has
-`devices`, `locale` and `timeZone` when the page declares them; `resources` also
+`locale` and `timeZone` when the page declares them; `resources` also
 has `collections` when the adapter has them. The URLs carry the
 mount prefix; Uvicorn advertises `["upload"]`, Kajenn advertises `["auth", "upload"]`, and the other adapters advertise `[]`. `nameSyntax` is the syntax of a method name that
 the core server declares. `css` starts with the theme of the page (the base
@@ -130,7 +132,7 @@ The five adapters inherit from `base.Adapter`, which writes the HTTP rules of th
 Part B, once. Its names are common to every adapter:
 
 - `Adapter(pages, *, mount_path="", page_ttl=1800, max_pages=1000,
-  content_security_policy=None, library_source="cdn", assets=None, collections=())`:
+  content_security_policy=None, library_source="cdn", assets=None, site_icons=None, site_icon_directory=None, collections=())`:
   builds `gramlot_server` from `server_class(pages, page_ttl=…, max_pages=…,
   collections=…, library_source=…)`. `server_class` is `GramlotFileServer`; the Kajenn adapter
   replaces it with a subclass that has the capability `auth`. Other keyword

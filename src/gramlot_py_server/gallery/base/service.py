@@ -29,8 +29,8 @@ def create_database(backend):
                 db.packages().package('invc', path=str(Path(__file__).parent/'asqueel_model/invc'),
                                       sqlschema='invc', sqlprefix=False)
         shared = AsqueelDb(DatabaseConfiguration)
-        with shared.session() as session:
-            if session.execute('SHOW transaction_read_only').fetchone()[0] != 'on':
+        with shared.open() as mydb:
+            if mydb.execute('SHOW transaction_read_only').fetchone()[0] != 'on':
                 raise RuntimeError('Read-only connection required')
         atexit.register(shared.close)
         selectors = AsqueelSelect(shared).register('customers', 'invc.customer', identifier='id',

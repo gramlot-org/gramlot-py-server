@@ -69,8 +69,6 @@ on macOS the default port 5000 is taken by AirPlay Receiver. The test
 `tests/flask/test_flask_project.py` creates the project and serves it with
 Flask's test client.
 
-`gramlot flask gallery` serves the example gallery with this adapter.
-
 <a id="gp-305-015"></a>
 
 ## 015 · Mounting and options
@@ -154,7 +152,7 @@ Module functions, outside `__all__`:
 
 - `serve(pages, *, host="127.0.0.1", port=8000, **options)`: mounts the pages on
   a new Flask app with `mount_pages` and runs its development server.
-- `commands(verbs)`: adds the verbs `new` and `gallery` of `gramlot flask`, an
+- `commands(verbs)`: adds the verb `new` of `gramlot flask`, an
   entry point of `gramlot_py_server.commands` ([The gramlot command](020-command.md)).
 
 - `mount_pages(app, pages, **options) -> Pages`: creates the `Pages`, registers

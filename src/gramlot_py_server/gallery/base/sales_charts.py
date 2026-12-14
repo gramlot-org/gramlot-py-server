@@ -28,10 +28,10 @@ class SalesCharts:
             raise ValueError('Year must contain four digits')
         selected=int(year)
         if not 1901<=selected<=9998:raise ValueError('Year outside supported date range')
-        with self.database.session() as session:
+        with self.database.open() as mydb:
             # Read-only is a connection property, not an application-side SQL convention.
-            if session.execute('SHOW transaction_read_only').fetchone()[0]!='on':raise RuntimeError('Read-only database session required')
-            records=session.execute(QUERY,dict(start_date=date(selected-1,1,1),end_date=date(selected+1,1,1),year=selected)).fetchall()
+            if mydb.execute('SHOW transaction_read_only').fetchone()[0]!='on':raise RuntimeError('Read-only database session required')
+            records=mydb.execute(QUERY,dict(start_date=date(selected-1,1,1),end_date=date(selected+1,1,1),year=selected)).fetchall()
         rows=Bag()
         for code,name,total,customers,previous in records:
             if previous is None or previous==0 or customers<=0:
@@ -47,13 +47,13 @@ class SalesCharts:
         if grain not in ('day', 'month'):
             raise ValueError('Choose day or month')
         started=perf_counter()
-        with self.database.session() as session:
-            session.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
-            if session.execute('SHOW transaction_read_only').fetchone()[0]!='on':
+        with self.database.open() as mydb:
+            mydb.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+            if mydb.execute('SHOW transaction_read_only').fetchone()[0]!='on':
                 raise RuntimeError('Read-only database session required')
-            summary=session.execute('SELECT count(*),sum(total),min(date),max(date) FROM invc.invc_invoice').fetchone()
-            lines=session.execute('SELECT count(*),sum(tot_price) FROM invc.invc_invoice_row').fetchone()
-            records=session.execute("""
+            summary=mydb.execute('SELECT count(*),sum(total),min(date),max(date) FROM invc.invc_invoice').fetchone()
+            lines=mydb.execute('SELECT count(*),sum(tot_price) FROM invc.invc_invoice_row').fetchone()
+            records=mydb.execute("""
                 WITH lines AS (
                     SELECT invoice_id,sum(quantity) AS units,count(*) AS line_count
                     FROM invc.invc_invoice_row GROUP BY invoice_id
@@ -69,6 +69,8 @@ class SalesCharts:
                 GROUP BY date_trunc(:grain,i.date),s.code,s.name
                 ORDER BY period,s.code
             """,dict(grain=grain)).fetchall()
+            # Asqueel takes SET TRANSACTION as work not committed: close() raises, abort() ends the read.
+            mydb.abort()
         queried=perf_counter()
         if (sum(row[3] for row in records)!=summary[1] or summary[1]!=lines[1]
                 or sum(row[4] for row in records)!=summary[0]

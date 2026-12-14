@@ -4,14 +4,15 @@ from importlib.resources import files
 
 import httpx
 import pytest
-from genro_tytx import from_tytx
 
-from gallery_checks import check_index_main, expected, gallery_collections, page_id, staged
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
-                        check_owner_cookie, check_refusal, rules_pages)
+                        check_owner_cookie, check_refusal, rules_pages, standard_css)
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
 from rpc_checks import RPC_HEADERS, envelope, rpc_outcome, rpc_source
-from gramlot_py_server.uvicorn import Application, create_application
+from site_checks import (SITE_URLS, check_site_applications, check_site_calls, check_site_pages,
+                         site_calls, site_declarations)
+from storage_checks import STORAGE_CALLS, add_lessons, check_storage, storage_folders
+from gramlot_py_server.uvicorn import Application, Site, create_application, create_site
 
 
 STRICT_CSP = "script-src 'nonce-{nonce}'; object-src 'none'; base-uri 'none'"
@@ -66,10 +67,11 @@ async def test_protocol_owner_limits_asset_and_close(tmp_path):
 
         main = await rpc(client)
         assert main.status_code == 200
-        assert main.headers["content-type"] == "application/json"
-        assert from_tytx(rpc_source(main.text)).nodes[0].value == "Hello"
+        assert main.headers["content-type"] == "application/jsonl"
+        assert main.headers["x-tytx-transport"] == "jsonl"
+        assert rpc_source(main.text).nodes[0].value == "Hello"
         remote = await rpc(client, "details", {"name": "Grace"})
-        assert from_tytx(rpc_source(remote.text)).nodes[0].value == "Grace"
+        assert rpc_source(remote.text).nodes[0].value == "Grace"
         assert rpc_outcome((await rpc(client, "missing")).text) == "not_found"
         for method in ("fail_lookup", "fail_runtime"):
             response = await rpc(client, method)
@@ -111,7 +113,7 @@ async def test_mount_path_prefixes_root_relative_urls_once(tmp_path):
     assert config["rpcUrl"] == "/py/gramlot/rpc"
     assert config["closeUrl"] == "/py/gramlot/close"
     assert argument["resources"]["css"] == [
-        "/py/themes/gramlot-base/theme.css", "/py/theme.css", "local.css", "https://cdn.example/remote.css"
+        *standard_css("/py"), "/py/theme.css", "local.css", "https://cdn.example/remote.css"
     ]
     assert "<link" not in document
     assert "/py/py/" not in document
@@ -188,7 +190,7 @@ async def test_companions_and_page_css_below_the_pages_folder(tmp_path):
     (pages / "themes").mkdir(parents=True)
     (pages / "index.py").write_text(MOUNTED_PAGE.replace("'/theme.css'", "'/themes/theme.css'"))
     (pages / "index.css").write_text("h1 { color: red; }")
-    (pages / "index_aux.js").write_text("export class Logic {}")
+    (pages / "index.js").write_text("export class Logic {}")
     (pages / "index.md").write_text("# Readme")
     (pages / "themes" / "theme.css").write_text("body { margin: 0; }")
     (tmp_path / "outside.css").write_text("secret")
@@ -199,19 +201,19 @@ async def test_companions_and_page_css_below_the_pages_folder(tmp_path):
         _, _, argument = bootstrap((await client.get("/py/")).text)
         resources = argument["resources"]
         assert resources["css"] == [
-            "/py/themes/gramlot-base/theme.css", "/py/themes/theme.css", "local.css",
+            *standard_css("/py"), "/py/themes/theme.css", "local.css",
             "https://cdn.example/remote.css", "/py/index.css"
         ]
-        assert resources["js"] == [{"url": "/py/index_aux.js", "group": None}]
+        assert resources["js"] == [{"url": "/py/index.js", "group": None}]
         for url, media_type in (("/py/themes/theme.css", "text/css"),
                                 ("/py/index.css", "text/css"),
-                                ("/py/index_aux.js", "text/javascript")):
+                                ("/py/index.js", "text/javascript")):
             response = await client.get(url)
             assert response.status_code == 200
             assert response.headers["content-type"].startswith(media_type)
             head = await client.head(url)
             assert head.status_code == 200 and head.content == b""
-        assert (await client.get("/py/index_aux.js")).text == "export class Logic {}"
+        assert (await client.get("/py/index.js")).text == "export class Logic {}"
         for path in ("/py/index.py", "/py/index.md", "/py/missing.css", "/py/escape.css"):
             assert (await client.get(path)).status_code == 404
         assert (await client.post("/py/index.css")).status_code == 405
@@ -313,22 +315,6 @@ async def test_core_themes_below_the_mount_path(tmp_path):
         assert (await client.get("/py/themes/gramlot-base/missing.css")).status_code == 404
         assert (await client.get("/py/themes/own.css")).content == b"h1 { color: red; }"
     assert await raw_get(app, "/py/themes/../../outside.css") == 404
-
-
-@pytest.mark.asyncio
-async def test_gallery_under_the_mount_path(tmp_path):
-    folder, assets = staged(tmp_path, "uvicorn")
-    app = create_application(folder, mount_path="/py", assets=assets, collections=gallery_collections())
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        for url, kind in expected("uvicorn"):
-            response = await client.get(url)
-            assert response.status_code == 200, url
-            assert response.headers["content-type"].startswith(kind), url
-        document = (await client.get("/py/")).text
-        main = await client.post("/py/gramlot/rpc", content=envelope(page_id(document)),
-                                 headers=RPC_HEADERS)
-        check_index_main(rpc_source(main.text))
 
 
 @pytest.mark.asyncio
@@ -440,3 +426,71 @@ async def test_shared_markdown_asset_is_mapped_and_served_under_mount(tmp_path):
         head = await client.head(url)
         assert head.status_code == 200 and head.content == b''
         assert (await client.post(url)).status_code == 405
+
+
+@pytest.mark.asyncio
+async def test_inspector_asset_is_mapped_and_served_under_mount(tmp_path):
+    """``gramlot.dev.openInspector`` loads the optional inspector from the URL of the import map."""
+    (tmp_path / 'index.py').write_text(PAGE)
+    app = create_application(tmp_path, mount_path='/py')
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
+        html = (await client.get('/py/')).text
+        imports = json.loads(re.search(r'<script type="importmap"[^>]*>(.*?)</script>', html).group(1))['imports']
+        url = '/py/assets/gramlot-tools-inspector.js'
+        assert imports['@gramlot/gramlot/tools/inspector'] == url
+        response = await client.get(url)
+        assert response.status_code == 200
+        assert response.headers['content-type'].startswith('text/javascript')
+        assert response.headers['cache-control'] == 'no-cache'
+        assert 'gramlot-tools-inspector' in response.text
+        assert (await client.post(url)).status_code == 405
+
+
+@pytest.mark.asyncio
+async def test_page_storage_is_the_storage_of_the_application(tmp_path):
+    pages, lessons = storage_folders(tmp_path)
+    app = create_application(pages, mount_path='/py')
+    add_lessons(app, lessons)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
+        opened = re.search(r'"pageId":"([^"]+)"', (await client.get('/py/')).text).group(1)
+        answers = [(await client.post('/py/gramlot/rpc', headers=RPC_HEADERS,
+                                      content=envelope(opened, name, params, content_type="data"))).text
+                   for name, params in STORAGE_CALLS]
+    check_storage(answers, lessons, "Application")
+
+
+@pytest.mark.asyncio
+async def test_a_site_serves_several_applications_in_one_process(tmp_path):
+    site = create_site(site_declarations(tmp_path, Application))
+    assert isinstance(site, Site)
+    check_site_applications(site.applications, tmp_path, Application)
+    transport = httpx.ASGITransport(app=site)
+    async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:
+        answers = []
+        for url in SITE_URLS:
+            response = await client.get(url)
+            answers.append((response.status_code, response.text, response.headers.get('location')))
+        check_site_pages(answers)
+        check_site_calls([(await client.post(url, headers=RPC_HEADERS, content=body)).text
+                          for url, body in site_calls(answers)])
+
+
+@pytest.mark.asyncio
+async def test_the_lifespan_of_a_site_reaches_every_application(tmp_path):
+    site = create_site(site_declarations(tmp_path, Application))
+    events = iter([{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}])
+    sent = []
+
+    async def receive():
+        return next(events)
+
+    async def send(event):
+        if event["type"] == "lifespan.startup.complete":
+            assert all(application._upload_sweeper is not None for application in site.applications)
+        sent.append(event["type"])
+
+    await site({"type": "lifespan"}, receive, send)
+    assert sent == ["lifespan.startup.complete", "lifespan.shutdown.complete"]
+    assert all(application._upload_sweeper is None for application in site.applications)

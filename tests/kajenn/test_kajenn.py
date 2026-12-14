@@ -1,3 +1,5 @@
+import asyncio
+import threading
 import datetime
 import json
 import re
@@ -6,18 +8,16 @@ from importlib.resources import files
 
 import httpx
 import pytest
-from genro_tytx import from_tytx
 from kajenn import AsgiServer
 from kajenn.config.templates import DefaultConfiguration
 from kajenn_support import auth_site, running_kajenn
 
 from conformance_checks import conformance_pages
-from gallery_checks import check_index_main, expected, gallery_collections, page_id, staged
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
-                        check_owner_cookie, check_refusal, rules_pages)
+                        check_owner_cookie, check_refusal, rules_pages, standard_css)
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
 from gramlot_py_server.kajenn import Application
-from rpc_checks import RPC_HEADERS, envelope, rpc_outcome, rpc_source
+from rpc_checks import RPC_HEADERS, envelope, rpc_outcome, rpc_source, rpc_value, server_message
 
 
 def test_public_api_excludes_the_generic_asgi_factory():
@@ -95,14 +95,15 @@ async def test_protocol_owner_limits_asset_and_close(tmp_path):
 
         main = await rpc(client)
         assert main.status_code == 200
-        assert main.headers["content-type"].startswith("application/json")
+        assert main.headers["content-type"].startswith("application/jsonl")
+        assert main.headers["x-tytx-transport"] == "jsonl"
         assert main.headers["cache-control"] == "no-store"
-        assert from_tytx(rpc_source(main.text)).nodes[0].value == "Hello"
+        assert rpc_source(main.text).nodes[0].value == "Hello"
         remote = await rpc(client, "details", {"name": "Grace"})
-        assert from_tytx(rpc_source(remote.text)).nodes[0].value == "Grace"
+        assert rpc_source(remote.text).nodes[0].value == "Grace"
         # The raw body reaches call as TYTX text: the date arrives typed, decoded once by the core.
         typed = await rpc(client, "kind", {"value": datetime.date(2020, 1, 1)})
-        assert from_tytx(rpc_source(typed.text)).nodes[0].value == "date"
+        assert rpc_source(typed.text).nodes[0].value == "date"
         assert rpc_outcome((await rpc(client, "missing")).text) == "not_found"
         for method in ("fail_lookup", "fail_runtime"):
             response = await rpc(client, method)
@@ -132,7 +133,7 @@ async def test_multi_segment_page_paths(tmp_path):
         assert nested.status_code == 200
         assert "<title>Nested</title>" in nested.text
         main = await client.post("/gramlot/rpc", content=envelope(page_id_of(nested)), headers=RPC_HEADERS)
-        assert from_tytx(rpc_source(main.text)).nodes[0].value == "Nested"
+        assert rpc_source(main.text).nodes[0].value == "Nested"
         assert (await client.get("/admin/users/missing")).status_code == 404
         assert (await client.get("/admin/_private")).status_code == 404
 
@@ -198,7 +199,7 @@ async def test_mount_companions_and_content_security_policy(tmp_path):
         "    def main(self, root): root.h1('Styled')\n"
     )
     (pages / "index.css").write_text("h1 { color: red; }")
-    (pages / "index_aux.js").write_text("export class Logic {}")
+    (pages / "index.js").write_text("export class Logic {}")
     (pages / "index.md").write_text("# Readme")
     (pages / "themes" / "theme.css").write_text("body { margin: 0; }")
     (tmp_path / "outside.css").write_text("secret")
@@ -218,12 +219,12 @@ async def test_mount_companions_and_content_security_policy(tmp_path):
         assert json.loads(runtime) == "/page/assets/gramlot.js"
         resources = json.loads(argument)["resources"]
         assert resources["css"] == [
-            "/page/themes/gramlot-base/theme.css", "/page/themes/theme.css", "local.css", "/page/index.css"
+            *standard_css("/page"), "/page/themes/theme.css", "local.css", "/page/index.css"
         ]
-        assert resources["js"] == [{"url": "/page/index_aux.js", "group": None}]
+        assert resources["js"] == [{"url": "/page/index.js", "group": None}]
         for url, media_type in (("/themes/theme.css", "text/css"),
                                 ("/index.css", "text/css"),
-                                ("/index_aux.js", "text/javascript")):
+                                ("/index.js", "text/javascript")):
             response = await client.get(url)
             assert response.status_code == 200
             assert response.headers["content-type"].startswith(media_type)
@@ -332,27 +333,6 @@ async def test_core_themes_below_the_mount_path(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_gallery_under_the_mount_path(tmp_path):
-    folder, assets = staged(tmp_path, "kajenn")
-
-    class Site(DefaultConfiguration):
-        def applications_section(self, cfg):
-            cfg.applications().application(
-                code="gallery", mount="py", app_class=Application, pages=folder, assets=assets,
-                collections=gallery_collections(),
-            ).request(body="raw")
-
-    async with client_for(AsgiServer(config=Site), base_url="http://test") as client:
-        for url, kind in expected("kajenn"):
-            response = await client.get(url)
-            assert response.status_code == 200, url
-            assert response.headers["content-type"].startswith(kind), url
-        document = (await client.get("/py/")).text
-        main = await client.post("/py/gramlot/rpc", content=envelope(page_id(document)), headers=RPC_HEADERS)
-        check_index_main(rpc_source(main.text))
-
-
-@pytest.mark.asyncio
 async def test_empty_mount_serves_the_pages_at_the_site_root(tmp_path):
     (tmp_path / "index.py").write_text(PAGE)
 
@@ -409,7 +389,7 @@ async def test_auth_capability_evaluates_the_avatar_tags(tmp_path, tmp_path_fact
                 "/gramlot/rpc", content=envelope(page_id, "check_endpoint_auth", content_type="data"),
                 headers=RPC_HEADERS, auth=auth)
             assert response.status_code == 200
-            return json.loads(response.text)
+            return server_message(response.text)
 
         assert (await check_endpoint_auth())["error"]["code"] == "not_authenticated"
         assert (await check_endpoint_auth(("bob", "bob-secret")))["error"]["code"] == "not_authorized"
@@ -420,7 +400,7 @@ async def test_auth_capability_evaluates_the_avatar_tags(tmp_path, tmp_path_fact
         anonymous = await client.post(
             "/gramlot/rpc", content=envelope(page_id, "check_endpoint", {"value": 3}, content_type="data"),
             headers=RPC_HEADERS)
-        assert json.loads(anonymous.text)["value"] == 3
+        assert rpc_value(anonymous.text) == 3
 
 @pytest.mark.asyncio
 async def test_source_auth_filters_each_request_avatar(tmp_path, tmp_path_factory):
@@ -438,7 +418,7 @@ async def test_source_auth_filters_each_request_avatar(tmp_path, tmp_path_factor
                 headers=RPC_HEADERS, auth=identity,
             )
             assert response.status_code == 200
-            tree = from_tytx(rpc_source(response.text))
+            tree = rpc_source(response.text)
             assert tree.nodes[0].value == "check-public"
             assert len(tree.nodes) == (2 if allowed else 1)
             if allowed:
@@ -584,3 +564,63 @@ def test_mount_path_is_the_kajenn_mount(tmp_path):
     assert Application(tmp_path, code="pages", mount="").mount_path == ""
     with pytest.raises(TypeError, match="mount_path"):
         Application(tmp_path, code="pages", mount="page", mount_path="/other")
+
+
+STORAGE_PAGE = """from gramlot import Page as BasePage, endpoint
+class Page(BasePage):
+    def main(self, root): root.h1('Storage')
+    @endpoint
+    def note(self, **kwargs):
+        return self.storage.node('lessons:notes/first.md').read_text()
+    @endpoint
+    def is_application(self, **kwargs):
+        return type(self.application).__name__
+"""
+
+
+@pytest.mark.asyncio
+async def test_page_storage_is_the_storage_of_the_kajenn_server(tmp_path):
+    pages, lessons = tmp_path / "pages", tmp_path / "lessons"
+    (lessons / "notes").mkdir(parents=True)
+    pages.mkdir()
+    (pages / "index.py").write_text(STORAGE_PAGE)
+    (lessons / "notes" / "first.md").write_text("first note")
+
+    class Site(DefaultConfiguration):
+        def storage_mounts(self, section):
+            super().storage_mounts(section)
+            section.local(name="lessons", base_path=str(lessons))
+
+        def applications_section(self, cfg):
+            cfg.applications().application(
+                code="pages", mount="page", app_class=Application, pages=pages).request(body="raw")
+
+    async with client_for(AsgiServer(config=Site)) as client:
+        opened = page_id_of(await client.get("/"))
+        for name, value in (("note", "first note"), ("is_application", "Application")):
+            response = await client.post("/gramlot/rpc", content=envelope(opened, name, content_type="data"),
+                                         headers=RPC_HEADERS)
+            assert rpc_value(response.text) == value
+
+@pytest.mark.asyncio
+async def test_independent_sync_requests_can_meet_in_the_pool(tmp_path):
+    (tmp_path / "index.py").write_text("""from gramlot import Page as BasePage, endpoint
+class Page(BasePage):
+    def main(self, root): root.div()
+    @endpoint
+    def meet(self):
+        return self.application.rendezvous.wait(timeout=4)
+""")
+    server = site(tmp_path)
+    async with client_for(server) as client:
+        server.applications["pages"].rendezvous = threading.Barrier(2)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=server), base_url="http://test/page"
+        ) as other:
+            async def visit(sender):
+                pid = page_id_of(await sender.get("/"))
+                response = await sender.post("/gramlot/rpc", headers=RPC_HEADERS,
+                    content=envelope(pid, "meet", content_type="data"))
+                return server_message(response.text)["value"]
+
+            assert sorted(await asyncio.gather(visit(client), visit(other))) == [0, 1]

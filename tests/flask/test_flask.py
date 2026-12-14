@@ -3,14 +3,16 @@ import re
 from importlib.resources import files
 
 from flask import Flask
-from genro_tytx import from_tytx
 
-from gallery_checks import check_index_main, expected, gallery_collections, page_id, staged
+from gallery_checks import page_id
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
-                        check_owner_cookie, check_refusal, rules_pages)
+                        check_owner_cookie, check_refusal, rules_pages, standard_css)
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
-from gramlot_py_server.flask import mount_pages
+from gramlot_py_server.flask import Pages, create_site, mount_pages
 from rpc_checks import envelope, rpc_outcome, rpc_source
+from site_checks import (SITE_URLS, check_site_applications, check_site_calls, check_site_pages,
+                         site_calls, site_declarations)
+from storage_checks import STORAGE_CALLS, add_lessons, check_storage, storage_folders
 
 PAGE = """from gramlot import Page as BasePage, source
 class Page(BasePage):
@@ -42,10 +44,11 @@ def test_protocol_owner_limits_asset_and_close(tmp_path):
 
     main = rpc(client)
     assert main.status_code == 200
-    assert main.mimetype == "application/json"
-    assert from_tytx(rpc_source(main.text)).nodes[0].value == "Hello"
+    assert main.mimetype == "application/jsonl"
+    assert main.headers["X-TYTX-Transport"] == "jsonl"
+    assert rpc_source(main.text).nodes[0].value == "Hello"
     remote = rpc(client, "details", {"name": "Grace"})
-    assert from_tytx(rpc_source(remote.text)).nodes[0].value == "Grace"
+    assert rpc_source(remote.text).nodes[0].value == "Grace"
     assert rpc_outcome(rpc(client, "missing").text) == "not_found"
     for method in ("fail_lookup", "fail_runtime"):
         response = rpc(client, method)
@@ -105,7 +108,7 @@ def test_mount_path_companions_and_content_security_policy(tmp_path):
         "    def main(self, root): root.h1('Styled')\n"
     )
     (pages / "index.css").write_text("h1 { color: red; }")
-    (pages / "index_aux.js").write_text("export class Logic {}")
+    (pages / "index.js").write_text("export class Logic {}")
     (pages / "index.md").write_text("# Readme")
     (pages / "themes" / "theme.css").write_text("body { margin: 0; }")
     (tmp_path / "outside.css").write_text("secret")
@@ -119,12 +122,12 @@ def test_mount_path_companions_and_content_security_policy(tmp_path):
     assert json.loads(runtime) == "/nested/assets/gramlot.js"
     resources = json.loads(argument)["resources"]
     assert resources["css"] == [
-        "/nested/themes/gramlot-base/theme.css", "/nested/themes/theme.css", "local.css", "/nested/index.css"
+        *standard_css("/nested"), "/nested/themes/theme.css", "local.css", "/nested/index.css"
     ]
-    assert resources["js"] == [{"url": "/nested/index_aux.js", "group": None}]
+    assert resources["js"] == [{"url": "/nested/index.js", "group": None}]
     for url, media_type in (("/nested/themes/theme.css", "text/css"),
                             ("/nested/index.css", "text/css"),
-                            ("/nested/index_aux.js", "text/javascript")):
+                            ("/nested/index.js", "text/javascript")):
         response = client.get(url)
         assert response.status_code == 200
         assert response.headers["Content-Type"].startswith(media_type)
@@ -227,20 +230,6 @@ def test_core_themes_below_the_mount_path(tmp_path):
     assert client.get("/nested/themes/own.css").data == b"h1 { color: red; }"
 
 
-def test_gallery_under_the_mount_path(tmp_path):
-    folder, assets = staged(tmp_path, "flask")
-    app = Flask(__name__)
-    mount_pages(app, folder, mount_path="/py", assets=assets, collections=gallery_collections())
-    client = app.test_client()
-    for url, kind in expected("flask"):
-        response = client.get(url)
-        assert response.status_code == 200, url
-        assert response.headers["Content-Type"].startswith(kind), url
-    document = client.get("/py/").text
-    main = client.post("/py/gramlot/rpc", data=envelope(page_id(document)), content_type="application/json")
-    check_index_main(rpc_source(main.text))
-
-
 def test_index_html_opens_the_page_of_its_folder(tmp_path):
     app = Flask(__name__)
     mount_pages(app, titled_pages(tmp_path), mount_path="/nested")
@@ -307,3 +296,29 @@ def test_a_page_store_with_on_startup_is_refused(tmp_path):
     with pytest.raises(RuntimeError, match="Uvicorn or Kajenn, not Flask"):
         asyncio.run(integration.gramlot_server.open_page("/", owner="owner"))
     assert integration.gramlot_server._pages == {}
+
+
+def test_page_storage_is_the_storage_of_the_adapter(tmp_path):
+    pages, lessons = storage_folders(tmp_path)
+    app = Flask(__name__)
+    add_lessons(mount_pages(app, pages, mount_path="/py"), lessons)
+    client = app.test_client()
+    opened = re.search(r'"pageId":"([^"]+)"', client.get("/py/").text).group(1)
+    answers = [client.post("/py/gramlot/rpc", data=envelope(opened, name, params, content_type="data"),
+                           content_type="application/json").text
+               for name, params in STORAGE_CALLS]
+    check_storage(answers, lessons, "Pages")
+
+
+def test_a_site_serves_several_applications_in_one_process(tmp_path):
+    app = create_site(site_declarations(tmp_path, Pages))
+    assert isinstance(app, Flask)
+    check_site_applications(app.extensions["gramlot_pages"].values(), tmp_path, Pages)
+    client = app.test_client()
+    answers = []
+    for url in SITE_URLS:
+        response = client.get(url)
+        answers.append((response.status_code, response.text, response.headers.get("Location")))
+    check_site_pages(answers)
+    check_site_calls([client.post(url, data=body, content_type="application/json").text
+                      for url, body in site_calls(answers)])

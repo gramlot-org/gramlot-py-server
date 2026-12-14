@@ -1,4 +1,5 @@
 """The Uvicorn example of the tutorial serves its pages."""
+import json
 import re
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import httpx
 import pytest
 
 from gramlot_py_server.uvicorn import create_application
+from http_rules import standard_css
 from rpc_checks import RPC_HEADERS, envelope, rpc_source
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
@@ -42,7 +44,8 @@ async def test_tutorial_page_with_page_module_and_stylesheet_under_the_strict_pr
         assert document.status_code == 200
         nonce = re.search(r'nonce="([^"]+)"', document.text).group(1)
         assert document.headers["content-security-policy"] == SENT_CSP.replace("{nonce}", nonce)
-        assert '"css":["/themes/gramlot-base/theme.css","/greeting.css"]' in document.text
+        css = json.dumps([*standard_css(""), "/greeting.css"], separators=(",", ":"))
+        assert f'"css":{css}' in document.text
         assert '{"url":"/greeting.js","group":null}' in document.text
         assert (await client.get("/greeting.css")).headers["content-type"] == "text/css; charset=utf-8"
         companion = await client.get("/greeting.js")

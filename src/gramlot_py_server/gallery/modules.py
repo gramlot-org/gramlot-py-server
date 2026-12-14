@@ -50,7 +50,7 @@ def stage_module(folder, *, pages, assets, prefix, frame_script_url, catalog_fil
         )), encoding='utf-8')
         logic = page.with_suffix('.js')
         if logic.is_file():
-            (folder / f'{page.stem}_aux.js').write_text(
+            (folder / f'{page.stem}.js').write_text(
                 f'export * from {repr(prefix + "/" + logic.name)};\n', encoding='utf-8')
     (folder / 'index.py').write_text('\n'.join(index) + '\n', encoding='utf-8')
     for file in pages.glob('*.js'):

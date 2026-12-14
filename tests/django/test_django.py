@@ -7,14 +7,16 @@ import django
 from django.conf import settings
 from django.test import Client
 from django.urls import clear_url_caches, include, path
-from genro_tytx import from_tytx
 
-from gallery_checks import check_index_main, expected, gallery_collections, page_id, staged
+from gallery_checks import page_id
 from http_rules import (NO_STORE_URLS, REFUSED_ON_A_PAGE, RUNTIME_URL, THEME_URL, check_no_cache, check_no_store,
-                        check_owner_cookie, check_refusal, rules_pages)
+                        check_owner_cookie, check_refusal, rules_pages, standard_css)
 from index_html_checks import INDEX_HTML_MISSING, INDEX_HTML_PATHS, title_of, titled_pages
-from gramlot_py_server.django import Pages
+from gramlot_py_server.django import Pages, Site, create_site
 from rpc_checks import envelope, rpc_outcome, rpc_source
+from site_checks import (SITE_URLS, check_site_applications, check_site_calls, check_site_pages,
+                         site_calls, site_declarations)
+from storage_checks import STORAGE_CALLS, add_lessons, check_storage, storage_folders
 
 if not settings.configured:
     settings.configure(
@@ -49,7 +51,7 @@ def test_page_source_lifecycle_and_owner(tmp_path):
     assert b"/hello/assets/gramlot.js" in response.content
     assert b'"rpcUrl":"/hello/gramlot/rpc"' in response.content
     assert response.cookies["gramlot_owner"]["httponly"]
-    page_id = re.search(rb'"pageId":"([0-9a-f]+)"', response.content).group(1).decode()
+    page_id = re.search(rb'"pageId":"(Z[0-9A-Za-z]{21})"', response.content).group(1).decode()
     asset = client.get("/hello/assets/gramlot.js")
     assert asset.status_code == 200
     assert b"Gramlot" in asset.content
@@ -60,16 +62,17 @@ def test_page_source_lifecycle_and_owner(tmp_path):
 
     main = rpc(client)
     assert main.status_code == 200
-    assert main["Content-Type"] == "application/json"
-    assert from_tytx(rpc_source(main.content)).nodes[0].value == "Hello Django"
+    assert main["Content-Type"] == "application/jsonl"
+    assert main["X-TYTX-Transport"] == "jsonl"
+    assert rpc_source(main.content.decode()).nodes[0].value == "Hello Django"
     source = rpc(client, "detail", {"name": "Ada"})
     assert source.status_code == 200
-    assert from_tytx(rpc_source(source.content)).nodes[0].value == "Ada"
+    assert rpc_source(source.content.decode()).nodes[0].value == "Ada"
     stranger = Client(enforce_csrf_checks=True)
-    assert rpc_outcome(rpc(stranger).content) == "page_expired"
+    assert rpc_outcome(rpc(stranger).content.decode()) == "page_expired"
     assert client.post("/hello/gramlot/close", json.dumps({"pageId": page_id}),
                        content_type="application/json").status_code == 200
-    assert rpc_outcome(rpc(client).content) == "page_expired"
+    assert rpc_outcome(rpc(client).content.decode()) == "page_expired"
 
 
 def test_rejects_invalid_requests(tmp_path):
@@ -88,7 +91,7 @@ def test_rejects_invalid_requests(tmp_path):
     assert client.get("/hello/missing").status_code == 404
     opened = client.get("/hello/")
     assert opened.status_code == 200
-    page_id = re.search(rb'"pageId":"([0-9a-f]+)"', opened.content).group(1).decode()
+    page_id = re.search(rb'"pageId":"(Z[0-9A-Za-z]{21})"', opened.content).group(1).decode()
     assert client.get("/hello/").status_code == 503
     endpoint = "/hello/gramlot/rpc"
     assert client.get(endpoint).status_code == 405
@@ -100,7 +103,7 @@ def test_rejects_invalid_requests(tmp_path):
                        content_type="application/json").status_code == 400
     assert client.post("/hello/gramlot/close", "{}", content_type="application/json").status_code == 400
     unknown = client.post(endpoint, envelope(page_id, "unknown"), content_type="application/json")
-    assert rpc_outcome(unknown.content) == "not_found"
+    assert rpc_outcome(unknown.content.decode()) == "not_found"
 
 
 def test_application_errors_are_not_reported_as_missing_pages(tmp_path):
@@ -117,10 +120,10 @@ def test_application_errors_are_not_reported_as_missing_pages(tmp_path):
     clear_url_caches()
     client = Client(raise_request_exception=False)
     opened = client.get("/hello/")
-    page_id = re.search(rb'"pageId":"([0-9a-f]+)"', opened.content).group(1).decode()
+    page_id = re.search(rb'"pageId":"(Z[0-9A-Za-z]{21})"', opened.content).group(1).decode()
     response = client.post("/hello/gramlot/rpc", envelope(page_id), content_type="application/json")
     assert response.status_code == 200
-    assert rpc_outcome(response.content) == "application_error"
+    assert rpc_outcome(response.content.decode()) == "application_error"
 
 
 STRICT_CSP = "script-src 'nonce-{nonce}'; object-src 'none'; base-uri 'none'"
@@ -142,7 +145,7 @@ def test_mount_path_companions_and_content_security_policy(tmp_path):
         "    def main(self, root): root.h1('Styled')\n"
     )
     (pages / "index.css").write_text("h1 { color: red; }")
-    (pages / "index_aux.js").write_text("export class Logic {}")
+    (pages / "index.js").write_text("export class Logic {}")
     (pages / "index.md").write_text("# Readme")
     (pages / "themes" / "theme.css").write_text("body { margin: 0; }")
     (tmp_path / "outside.css").write_text("secret")
@@ -159,12 +162,12 @@ def test_mount_path_companions_and_content_security_policy(tmp_path):
     argument = json.loads(argument)
     assert argument["config"]["closeUrl"] == "/hello/gramlot/close"
     assert argument["resources"]["css"] == [
-        "/hello/themes/gramlot-base/theme.css", "/hello/themes/theme.css", "local.css", "/hello/index.css"
+        *standard_css("/hello"), "/hello/themes/theme.css", "local.css", "/hello/index.css"
     ]
-    assert argument["resources"]["js"] == [{"url": "/hello/index_aux.js", "group": None}]
+    assert argument["resources"]["js"] == [{"url": "/hello/index.js", "group": None}]
     for url, media_type in (("/hello/themes/theme.css", "text/css"),
                             ("/hello/index.css", "text/css"),
-                            ("/hello/index_aux.js", "text/javascript")):
+                            ("/hello/index.js", "text/javascript")):
         response = client.get(url)
         assert response.status_code == 200
         assert response["Content-Type"].startswith(media_type)
@@ -273,22 +276,6 @@ def test_core_themes_below_the_mount_path(tmp_path):
     assert client.get("/hello/themes/own.css").content == b"h1 { color: red; }"
 
 
-def test_gallery_under_the_mount_path(tmp_path):
-    folder, assets = staged(tmp_path, "django")
-    integration = Pages(folder, mount_path="/py", assets=assets, collections=gallery_collections())
-    global urlpatterns
-    urlpatterns = integration.urlpatterns
-    clear_url_caches()
-    client = Client()
-    for url, kind in expected("django"):
-        response = client.get(url)
-        assert response.status_code == 200, url
-        assert response["Content-Type"].startswith(kind), url
-    document = client.get("/py/").content.decode()
-    main = client.post("/py/gramlot/rpc", envelope(page_id(document)), content_type="application/json")
-    check_index_main(rpc_source(main.content))
-
-
 def test_index_html_opens_the_page_of_its_folder(tmp_path):
     integration = Pages(titled_pages(tmp_path), mount_path="/hello")
     global urlpatterns
@@ -348,7 +335,7 @@ def test_the_registered_pages_are_forgotten_at_exit(tmp_path):
     integration.finalizer()
     assert integration.gramlot_server._pages == {}
     main = client.post("/hello/gramlot/rpc", envelope(page_id(document)), content_type="application/json")
-    assert rpc_outcome(main.content) == "page_expired"
+    assert rpc_outcome(main.content.decode()) == "page_expired"
 
 
 def test_a_page_store_with_on_startup_is_refused(tmp_path):
@@ -363,3 +350,35 @@ def test_a_page_store_with_on_startup_is_refused(tmp_path):
     with pytest.raises(RuntimeError, match="Uvicorn or Kajenn, not Django"):
         asyncio.run(pages.gramlot_server.open_page("/", owner="owner"))
     assert pages.gramlot_server._pages == {}
+
+
+def test_page_storage_is_the_storage_of_the_adapter(tmp_path):
+    pages, lessons = storage_folders(tmp_path)
+    integration = Pages(pages, mount_path="/py")
+    add_lessons(integration, lessons)
+    global urlpatterns
+    urlpatterns = [path("py/", include(integration.urls))]
+    clear_url_caches()
+    client = Client(enforce_csrf_checks=True)
+    opened = re.search(rb'"pageId":"(Z[0-9A-Za-z]{21})"', client.get("/py/").content).group(1).decode()
+    answers = [client.post("/py/gramlot/rpc", envelope(opened, name, params, content_type="data"),
+                           content_type="application/json").content.decode()
+               for name, params in STORAGE_CALLS]
+    check_storage(answers, lessons, "Pages")
+
+
+def test_a_site_serves_several_applications_in_one_process(tmp_path):
+    site = create_site(site_declarations(tmp_path, Pages))
+    assert isinstance(site, Site)
+    check_site_applications(site.applications, tmp_path, Pages)
+    global urlpatterns
+    urlpatterns = site.urlpatterns
+    clear_url_caches()
+    client = Client(enforce_csrf_checks=True)
+    answers = []
+    for url in SITE_URLS:
+        response = client.get(url)
+        answers.append((response.status_code, response.content.decode(), response.headers.get("Location")))
+    check_site_pages(answers)
+    check_site_calls([client.post(url, body, content_type="application/json").content.decode()
+                      for url, body in site_calls(answers)])

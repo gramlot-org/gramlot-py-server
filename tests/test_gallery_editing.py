@@ -6,7 +6,7 @@ import py_compile
 
 import pytest
 from gramlot.server import GramlotFileServer
-from gramlot_py_server.gallery import stage, add_gallery
+from gramlot_py_server.gallery import stage
 
 
 def fixture(tmp_path, remote_edit=True):
@@ -70,20 +70,6 @@ def test_disabled_flag_rejects_save_on_server(tmp_path):
     assert file.read_text() == source['content']
 
 
-def test_gallery_flag_enables_source_saves_and_module_reload():
-    import argparse
-    received = {}
-    def serve(pages, **kwargs):
-        received.update(kwargs)
-        gallery = GramlotFileServer(pages).resolve_page('index')
-        assert gallery.remote_edit is True
-    parser = argparse.ArgumentParser()
-    add_gallery(parser.add_subparsers(), 'uvicorn', serve)
-    options = parser.parse_args(['gallery', '--remote-edit'])
-    assert options.run(options) == 0
-    assert received['reload'] is True
-
-
 @pytest.mark.parametrize('engine', ['uvicorn', 'flask', 'fastapi', 'django', 'kajenn'])
 def test_all_adapters_forward_reload(engine, tmp_path):
     module = importlib.import_module('gramlot_py_server.' + engine)
@@ -100,7 +86,7 @@ def test_gallery_save_rpc_respects_remote_edit(tmp_path, remote_edit):
     import re
     from http.cookiejar import CookieJar
     from urllib.request import HTTPCookieProcessor, Request, build_opener
-    from genro_tytx import from_tytx
+    from rpc_checks import server_message
     from conformance_checks import served
     from rpc_checks import envelope
 
@@ -112,7 +98,7 @@ def test_gallery_save_rpc_respects_remote_edit(tmp_path, remote_edit):
         page_id = json.loads(re.search(r'new PageBootstrap\((.+)\)\.run', html)[1])['config']['pageId']
         params = dict(key='trial-01', content=source['content'].replace('Before', 'After!'), revision=source['revision'])
         request = Request(url + '/gramlot/rpc', data=envelope(page_id, 'gallery_source_save', params, 'data').encode(), headers={'Content-Type': 'application/json'})
-        result = from_tytx(client.open(request).read().decode())
+        result = server_message(client.open(request).read().decode())
         if remote_edit:
             assert 'error' not in result
             assert "'After!'" in file.read_text()

@@ -8,7 +8,7 @@ from kajenn import AsgiServer
 from kajenn.config.templates import DefaultConfiguration
 from kajenn_db.asqueel import AsqueelDbHandler
 from gramlot_examples.trials.kajenn_db import model
-from gramlot_py_server.gallery import stage, environment_catalogs
+from gramlot_py_server.gallery import stage
 from gramlot_py_server.kajenn import Application
 
 
@@ -23,15 +23,12 @@ def prepare_database(database):
         database.parent.mkdir(parents=True, exist_ok=True)
         db = AsqueelDb(source)
         try:
-            session = db.session()
-            try:
-                session.migrate()
-                table = session.table('app.customer')
+            with db.open() as mydb:
+                mydb.migrate()
+                table = mydb.table('app.customer')
                 for customer in model.CUSTOMERS:
                     table.insert(dict(customer))
-                session.commit()
-            finally:
-                session.close()
+                mydb.commit()
         finally:
             db.close()
     return source
@@ -39,7 +36,7 @@ def prepare_database(database):
 
 def create_site(database, folder, *, mount_path='/py'):
     source = prepare_database(database)
-    catalogs = environment_catalogs('kajenn') + [(TRIAL / 'catalog.json', TRIAL / 'pages')]
+    catalogs = [(TRIAL / 'catalog.json', TRIAL / 'pages')]
     assets = stage(Path(folder), catalogs, mount_path)
     class Site(DefaultConfiguration):
         def applications_section(self, cfg):

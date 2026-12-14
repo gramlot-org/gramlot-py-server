@@ -14,6 +14,19 @@ from gramlot.server import check_protocol
 STRICT_CSP = "script-src 'nonce-{nonce}'; object-src 'none'; base-uri 'none'"
 # The fragment and the endpoints that check_protocol calls, as in the core fixture page.
 PAGE = """from gramlot import Page as BasePage, endpoint, source
+from genro_bag import Bag
+from genro_bag.resolver import BagSyncResolver
+
+class CheckResolver(BagSyncResolver):
+    class_kwargs = {{"cache_time": 0, "read_only": True, "depth": 0}}
+    class_args = ["depth"]
+
+    def load(self):
+        level = Bag()
+        level["depth"] = self.depth
+        level["next"] = CheckResolver(self.depth + 1)
+        return level
+
 class Page(BasePage):
     title = '{title}'
     def main(self, root): root.h1('{title}')
@@ -29,6 +42,11 @@ class Page(BasePage):
     def check_endpoint_auth(self): return 'allowed'
     @endpoint
     def check_endpoint_raise(self): raise ValueError('check')
+    @endpoint
+    def check_resolver(self):
+        root = Bag()
+        root["level"] = CheckResolver(1)
+        return root
 """
 SERVE = """import sys
 from importlib import import_module

@@ -32,7 +32,9 @@ on:
 
 env:
   GRAMLOT_REF: ${{ inputs.gramlot_ref }}
-  GRAMLOT_EXAMPLES_REF: ${{ inputs.gramlot_examples_ref }}
+  # Review the server against the integrated gallery lessons before the
+  # coordinated release. Release checks use the package from PyPI.
+  GRAMLOT_EXAMPLES_REF: ${{ github.event_name == 'pull_request' && 'main' || inputs.gramlot_examples_ref }}
   GENRO_BAG_REF: ${{ inputs.genro_bag_ref }}
   GENRO_BAG_JS_REF: ${{ inputs.genro_bag_js_ref }}
 

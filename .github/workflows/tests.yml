@@ -3,10 +3,13 @@ name: tests
 # One job per framework adapter, each installed with the extras its guide installs:
 # its own extra, and for FastAPI also uvicorn, which runs it (GP-405).
 
-# Full suite only on request: run by hand or from Publish release with full_tests.
+# Run on review request for main, manual dispatch or Publish release with full_tests.
 # A manual run can name a git ref for each source dependency. The published-core,
 # repository and browser jobs then install that source in place of the PyPI release.
 on:
+  pull_request:
+    branches: [main]
+    types: [ready_for_review]
   workflow_dispatch:
     inputs:
       gramlot_ref:

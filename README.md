@@ -282,8 +282,13 @@ node scripts/verify_browser.mjs "$(command -v python)" "$PLAYWRIGHT_ENTRY" chrom
 python scripts/verify_install.py flask dist/gramlot_py_server-*.whl "$PLAYWRIGHT_ENTRY"
 ```
 
-CI runs only on request (manual dispatch, or `Publish release` with
-`full_tests`). It runs each adapter with its own extra against the released core and, as an
+The full test suite runs when a pull request targeting `main` is marked ready
+for review, on manual dispatch, or through `Publish release` with `full_tests`.
+Pull request tests use the `main` branch of Gramlot Examples so the server can
+be tested with the corresponding lessons before publication. Release tests
+install Examples from PyPI.
+
+CI runs each adapter with its own extra against the released core and, as an
 informational job, every adapter against the core's `main` checkout; it runs the
 browser checks in Chromium and a clean install of each environment from the
 built wheel, and builds the documentation; coverage goes to Codecov with one

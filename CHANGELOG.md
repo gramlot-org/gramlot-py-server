@@ -7,6 +7,16 @@ in `.github/release-notes/`.
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-15
+
+### Changed
+
+- Serve gallery lessons directly from their folders and expose the page
+  services required by database lessons.
+- Pass compiled query result names to database selectors, including
+  related fields and empty results (#267).
+- Update gallery socket identity, attachments and JSONL login handling.
+
 ## [0.6.0] — 2026-12-13
 
 ### Breaking changes

@@ -43,7 +43,14 @@ def relation_provider(tmp_path):
 
 def test_direct_auxiliary_relations_and_nulls(relation_provider):
     columns = ["id", "@state.name", "@state.@country.name"]
-    rows = relation_provider.query("demo.customer", columns, [], ["id"], None)
+    query = relation_provider.query("demo.customer", columns, [], ["id"], None)
+    assert [col["name"] for col in query.columns] == ["id", "_state_name", "_state__country_name"]
+    assert query.columns[1]["source"] == "demo.state.name"
+    assert query.columns[1]["name_long"] == "State"
+    empty = relation_provider.query("demo.customer", columns, [["id", "exact", 99]], [], None)
+    assert empty.columns == query.columns
+    assert empty.fetch() == []
+    rows = query.fetch()
     assert all(list(row) == ["id", "_state_name", "_state__country_name"] for row in rows)
     assert rows == [
         {"id":1, "_state_name":"Tasmania", "_state__country_name":"Australia"},
@@ -59,10 +66,28 @@ def test_expressions_and_alias_collisions_are_refused(relation_provider, columns
 
 def test_hidden_field_reuses_only_a_preceding_compiled_relation(relation_provider):
     columns = ["id", "@state.@country.name", "state", "_state__country_name"]
-    rows = relation_provider.query("demo.customer", columns, [], ["id"], None)
+    query = relation_provider.query("demo.customer", columns, [], ["id"], None)
+    assert [col["name"] for col in query.columns] == ["id", "_state__country_name", "state"]
+    rows = query.fetch()
     assert list(rows[0].items()) == [("id", 1), ("_state__country_name", "Australia"), ("state", "TAS")]
     assert rows[1]["_state__country_name"] is None
     with pytest.raises(ValueError, match="Unknown column"):
         relation_provider.query("demo.customer", ["_state__country_name"], [], [], None)
     with pytest.raises(ValueError, match="Unknown column"):
         relation_provider.query("demo.customer", ["@state.name", "_other"], [], [], None)
+
+
+@pytest.mark.parametrize("search, ids", [("lph", [1]), ("Beta", [2]), ("missing", [])])
+def test_selector_uses_compiled_names_even_without_rows(relation_provider, search, ids):
+    from types import SimpleNamespace
+    from gramlot.db import DbPage
+
+    page = DbPage()
+    page.application = SimpleNamespace(db=relation_provider)
+    result = page.dbSelect(table="demo.customer", caption_field="name", select_qs=search,
+                           auxColumns="@state.name,@state.@country.name",
+                           hiddenColumns="_state__country_name")
+    assert result["columns"] == ["name", "_state_name", "_state__country_name"]
+    assert [row["id"] for row in result["rows"]] == ids
+    for row in result["rows"]:
+        assert row["_state_name"] == ("Tasmania" if row["id"] == 1 else None)

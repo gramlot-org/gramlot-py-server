@@ -34,7 +34,7 @@ def caption_database(caption_field=None):
 def test_model_caption(caption):
     with caption_database(caption) as db:
         assert db.caption_field("demo.customer") == caption
-        rows = db.query("demo.customer", [caption], [["id", "exact", 0]], ["id"], 1)
+        rows = db.query("demo.customer", [caption], [["id", "exact", 0]], ["id"], 1).fetch()
         assert rows == [{caption: {"name":"Zoe", "code":"A01", "display":"Zoe (A01)"}[caption]}]
 
 

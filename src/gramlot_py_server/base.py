@@ -42,6 +42,7 @@ from gramlot.server import (
 )
 
 from .collection_resources import GramlotCollectionResources, _CollectionFileServer
+from gramlot.page import UnsupportedDb
 from .storage import Storage
 
 TEXT = "text/plain; charset=utf-8"
@@ -260,6 +261,24 @@ class Adapter:
     def mount_path(self) -> str:
         """The mount prefix: ``/<segments>``, or ``""`` at the root."""
         return self._mount_path
+
+    @property
+    def db(self):
+        return self.get_db()
+
+    @property
+    def async_db(self):
+        return self.get_async_db()
+
+    @property
+    def db_capabilities(self):
+        return self.db.capabilities
+
+    def get_db(self, name=None):
+        return UnsupportedDb()
+
+    def get_async_db(self, name=None):
+        return UnsupportedDb()
 
     @functools.cached_property
     def storage(self) -> Storage:

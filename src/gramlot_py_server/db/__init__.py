@@ -1,1 +1,1 @@
-"""Optional database providers; import the selected engine explicitly."""
+"""Page classes that require a database extension."""

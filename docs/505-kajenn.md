@@ -204,7 +204,8 @@ Paths below are without the mount.
 | `GET`, `HEAD /<file>.css`, `/<file>.js` | 200 `text/css; charset=utf-8` or `text/javascript; charset=utf-8` when the real path is below the pages folder; 404 `Not found` otherwise |
 | `POST /gramlot/rpc`, `/gramlot/close` | as the [Uvicorn endpoints](120-reference.md) |
 | `POST /gramlot/upload` | Binary body of a prepared upload (GP-505-020). |
-| other methods | 405 `Method not allowed`, with `Allow`: `GET` on a page path, `GET, HEAD` on a file, `POST` on `/gramlot/*` |
+| `GET /gramlot/attachment/<page id>/<ref>` | 200, a committed chat image of a live `ChatPageStore`, only for the owner of the page; `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`; 404 `Unknown attachment` otherwise; other methods 405, `Allow: GET` |
+| other methods | 405 `Method not allowed`, with `Allow`: `GET` on a page path, `GET, HEAD` on a file, `POST` on the other `/gramlot/*` paths |
 
 Declare Source fragments with `@source` and mount them with `remote`;
 use `dataRpc` for endpoint values and `dataRemote` for lazy Data. See
@@ -371,11 +372,8 @@ is resolved at the handshake, as in Kajenn's own WebSocket service. An owner coo
 alone does not authenticate a user. Kajenn's required application handshake cookie,
 when configured, must also be present.
 
-The WebSocket option is off by default. For the PageStore lessons, give the
-catalogue and pages from `gramlot_examples/advanced_gallery` in the installed
-examples package to `gramlot_py_server.gallery.stage`. Then serve the staged
-pages with `websocket=True`. That catalogue is the common catalogue of the
-Advanced gallery: it replaces the ordinary gallery catalogue. The
+The WebSocket option is off by default. For the PageStore lessons, mount the Advanced
+pages of `gramlot-examples` with `websocket=True`. The
 same channel contract is tested on Uvicorn and Kajenn; real-browser tests cover
 nested iframe/popup routing, publication metadata and recursive closure. Stores
 remain process-local and are closed when their primary connection is lost;
@@ -394,13 +392,20 @@ for controllers. A failure of the task closes the page (GP-010 §050).
 
 Block ID: **GP-505-040**.
 
-Page and PageStore expose `db(name=None)` and `async_db(name=None)`. The adapter
-passes these calls to `get_db(name)` and `get_async_db(name)` of its Kajenn
-application (Kajenn 0.10.3 or later). Kajenn's default-database selection and
-named databases stay unchanged. The result is the backend's own object;
-Gramlot adds no ORM, query translation, automatic commit or database selector.
-An unconfigured database raises Kajenn's error. Hosts without database access
-raise an explicit error from these methods.
+Page and PageStore expose the properties `self.db` and `self.async_db`
+for Kajenn's default database. Use `self.get_db(name)` and
+`self.get_async_db(name)` for named databases. The page view supplied by
+kajenn-db shares the transaction and lifetime of the Kajenn call.
+A server without a default database exposes false database capabilities
+and raises an unsupported-operation error on access to its methods.
+
+`gramlot.db.DbPage` requires `base.pkey`, `base.caption_field` and
+`base.query`. Use `gramlot_py_server.db.asqueel.AsqueelPage` for
+`self.db.table("app.customer")`. Its additional requirement is
+`extended.table`. The host verifies requirements before opening a page.
+The storage object also exposes `base` and `extended` capability groups.
+Use `stream = await self.storage.node("lessons:notes.md").async_open("rb")`,
+then `await stream.read()` and `await stream.close()` in a finally block.
 
 Install the backend separately from the host:
 
@@ -428,10 +433,10 @@ class Site(DefaultConfiguration):
 ```
 
 `shop.xml` is an existing Asqueel model/configuration; migration remains a host
-administration operation. With `SqlAlchemyDbHandler`, declare `url` instead of
-`source`. With `DjangoDbHandler`, configure Django in the process and declare its
+administration operation. With `SqlAlchemyDbHandler`, provide `url` and the model
+`metadata` for page queries. With `DjangoDbHandler`, configure Django in the process and declare its
 `alias`. Multiple named databases may use different handler classes; select one
-with `self.db("name")` or `self.async_db("name")`.
+with `self.get_db("name")` or `self.get_async_db("name")`.
 
 A synchronous PageStore controller can load a record when a binder changes its key:
 
@@ -456,7 +461,7 @@ class PageStore(BasePageStore):
             return
         self.data.set_item("customer.status", "loading")
         try:
-            row = self.db().table("app.customer").query(
+            row = self.db.table("app.customer").query(
                 where="$id=:pkey", pkey=pkey,
             ).fetchRecord()
         except LookupError as error:
@@ -471,7 +476,7 @@ class PageStore(BasePageStore):
 Use the names declared by the application's model. The result and status are
 Data; the binder sends their changes to the client. A subscribed controller may
 perform the same operation after a publish. For an asynchronous Page endpoint,
-use `db = self.async_db()` and await the backend's I/O methods, for example
+use `db = self.async_db` and await the backend's I/O methods, for example
 `await db.table("app.customer").query(where="$id=:pkey", pkey=pkey).fetchRecord()`
 with Asqueel. Convert its named row to a Bag before returning it. PageStore's
 recipe execution remains synchronous; exposing `async_db` does not activate
@@ -530,10 +535,10 @@ python scripts/serve_kajenn_db_gallery.py --database /absolute/path/demo/custome
 ```
 
 Install the matching core, adapter and examples, with this adapter's
-`kajenn,gallery` extras and `kajenn-db[asqueel]`. Open `http://127.0.0.1:8768/py/` and expand **Kajenn and Asqueel**. Use a dedicated
+`kajenn,gallery` extras and `kajenn-db[asqueel]`. Open `http://127.0.0.1:8768/py/91-kajenn_db/01_customer`. Use a dedicated
 demonstration database. A new file is migrated and seeded with customers 1 and 2;
 an existing file is preserved and must already match the model. Runtime database
-access uses `self.db()` and the native Asqueel handler. Controllers explicitly
+access uses `self.db` and the native Asqueel handler. Controllers explicitly
 commit successful reads/writes and roll back failed operations.
 
 The first lesson loads on a bound key change and saves through a subscribed
@@ -546,7 +551,7 @@ The second lesson has direct/nested iframes and connected descendant windows.
 Each keeps an independent PageStore draft. Save in one, then reload in another:
 SQLite supplies the committed record. The last successful save wins; there is
 no automatic cross-draft synchronization or conflict detection. All descendants
-share the primary gallery's physical WebSocket and close with their parent.
+share the parent page's physical WebSocket and close with their parent.
 The synchronous controllers do not exercise Kajenn #89's async cancellation case.
 
 Run the browser qualification with:
@@ -556,7 +561,7 @@ node scripts/verify_kajenn_db_gallery.mjs /absolute/path/python /absolute/path/p
 ```
 
 It uses temporary SQLite files and verifies reads, commits, lookup/validation errors,
-rollback and recovery, family routing and one physical WebSocket. The optional
+rollback and recovery, family routing and one physical WebSocket per visit. The optional
 `tests/kajenn/test_kajenn_db_gallery.py` checks persistence across startup; it needs
 the matching examples catalogue and Asqueel installed. These checks qualify this
 local development increment and do not constitute a release or deployment.

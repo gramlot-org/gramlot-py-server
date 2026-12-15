@@ -67,7 +67,7 @@ with the extra of the same name, which installs its framework:
 | `flask` | `gramlot_py_server.flask` | `Pages`, `mount_pages(app, pages, **options)`, `create_site`, `serve_site` | [Flask](305-flask.md) |
 | `fastapi` | `gramlot_py_server.fastapi` | `Pages`, `mount_pages(app, pages, **options)`, `Application`, `create_site`, `serve_site` | [FastAPI](405-fastapi.md) |
 | `kajenn` | `gramlot_py_server.kajenn` | `Application`, a Kajenn `RoutedApplication` | [Kajenn](505-kajenn.md) |
-| `gallery` | `gramlot_py_server.gallery` | `stage`; installs `gramlot-examples`, which `stage` needs | [Hosting a separate gallery module](025-gallery-modules.md) |
+| `gallery` | `gramlot_py_server.gallery` | Installs `gramlot-examples` for folder galleries | [Hosting a separate gallery module](025-gallery-modules.md) |
 
 ```sh
 python -m pip install "gramlot-py-server[flask]"

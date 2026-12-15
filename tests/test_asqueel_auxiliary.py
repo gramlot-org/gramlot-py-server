@@ -1,7 +1,7 @@
 """On-demand Asqueel auxiliary projections over real isolated databases."""
 
 import pytest
-from gramlot_py_server.db.asqueel import AsqueelSelect
+from kajenn_db.page import AsqueelPageDatabase
 
 
 @pytest.fixture
@@ -34,76 +34,60 @@ def relation_provider(tmp_path):
             "INSERT INTO customer VALUES (1,'Alpha','TAS',NULL),(2,'Beta',NULL,NULL)"):
             mydb.execute(sql).close()
         mydb.commit()
-    provider = AsqueelSelect(shared).register('customers', 'demo.customer',
-        identifier='id', caption='name')
-    yield provider, shared
-    shared.close()
+    try:
+        with shared.open() as db:
+            yield AsqueelPageDatabase(db)
+    finally:
+        shared.close()
 
 
-def test_direct_auxiliary_relations_search_lookup_nulls_and_metadata(relation_provider):
-    provider, shared = relation_provider
-    fields = '@state.name,@state.@country.name'
-    result = provider.select(dbtable='customers', _querystring='', auxColumns=fields)
-    assert result['columns'] == ['name','_state_name','_state__country_name']
-    assert result['headers'] == ['Customer','State','Country']
-    assert result['rows'] == [
-        {'id':1,'name':'Alpha','_state_name':'Tasmania','_state__country_name':'Australia'},
-        {'id':2,'name':'Beta','_state_name':None,'_state__country_name':None}]
-    assert provider.select(dbtable='customers', _id=2, auxColumns=fields)['rows'] == [result['rows'][1]]
-    assert provider.select(dbtable='customers', _querystring='lph', auxColumns=fields)['rows'] == [result['rows'][0]]
-    assert not provider.select(dbtable='customers', _querystring='Tasmania', auxColumns=fields)['rows']
-    assert provider.select(dbtable='customers', _querystring='none', auxColumns=fields)['headers'] == result['headers']
-    # Returned native alias can be requested for template and selected-field output.
-    assert provider.select(dbtable='customers', _id=1, auxColumns=fields, hiddenColumns='_state__country_name')['rows'][0]['_state__country_name'] == 'Australia'
-    with shared.open() as mydb:
-        assert mydb.table('demo.customer').column('state_name') is None
+def test_direct_auxiliary_relations_and_nulls(relation_provider):
+    columns = ["id", "@state.name", "@state.@country.name"]
+    query = relation_provider.query("demo.customer", columns, [], ["id"], None)
+    assert [col["name"] for col in query.columns] == ["id", "_state_name", "_state__country_name"]
+    assert query.columns[1]["source"] == "demo.state.name"
+    assert query.columns[1]["name_long"] == "State"
+    empty = relation_provider.query("demo.customer", columns, [["id", "exact", 99]], [], None)
+    assert empty.columns == query.columns
+    assert empty.fetch() == []
+    rows = query.fetch()
+    assert all(list(row) == ["id", "_state_name", "_state__country_name"] for row in rows)
+    assert rows == [
+        {"id":1, "_state_name":"Tasmania", "_state__country_name":"Australia"},
+        {"id":2, "_state_name":None, "_state__country_name":None},
+    ]
 
 
-@pytest.mark.parametrize('field', ['@state.name AS hacked', '@state.name; DROP TABLE state', 'COUNT(*)'])
-def test_auxiliary_sql_expressions_are_refused(relation_provider, field):
-    provider, _ = relation_provider
-    with pytest.raises(ValueError, match='model fields or relation paths'):
-        provider.select(dbtable='customers', _querystring='', auxColumns=field)
+@pytest.mark.parametrize("columns", [["name;"], ["1"], ["@state.name AS city"], ["@state.name","_state_name"]])
+def test_expressions_and_alias_collisions_are_refused(relation_provider, columns):
+    with pytest.raises(ValueError):
+        relation_provider.query("demo.customer", columns, [], [], None)
 
 
-@pytest.mark.parametrize('field', ['missing', '@missing.name', '@state.missing', '@state.@country.missing'])
-def test_native_auxiliary_errors_propagate(relation_provider, field):
-    provider, shared = relation_provider
-    with shared.open() as mydb:
-        with pytest.raises(ValueError) as native:
-            mydb.table('demo.customer').query(
-                columns=field if field.startswith('@') else '$'+field).compiled
-    with pytest.raises(type(native.value)) as result:
-        provider.select(dbtable='customers', _querystring='no matches', auxColumns=field)
-    assert str(result.value) == str(native.value)
-    # A failed compilation does not poison later requests/sessions.
-    assert provider.select(dbtable='customers', _id=1, auxColumns='@state.code')['rows'][0]['_state_code'] == 'TAS'
+def test_hidden_field_reuses_only_a_preceding_compiled_relation(relation_provider):
+    columns = ["id", "@state.@country.name", "state", "_state__country_name"]
+    query = relation_provider.query("demo.customer", columns, [], ["id"], None)
+    assert [col["name"] for col in query.columns] == ["id", "_state__country_name", "state"]
+    rows = query.fetch()
+    assert list(rows[0].items()) == [("id", 1), ("_state__country_name", "Australia"), ("state", "TAS")]
+    assert rows[1]["_state__country_name"] is None
+    with pytest.raises(ValueError, match="Unknown column"):
+        relation_provider.query("demo.customer", ["_state__country_name"], [], [], None)
+    with pytest.raises(ValueError, match="Unknown column"):
+        relation_provider.query("demo.customer", ["@state.name", "_other"], [], [], None)
 
 
-def test_auxiliary_fields_need_no_registration_and_are_request_local(relation_provider):
-    provider, _ = relation_provider
-    result = provider.select(dbtable='customers', _id=1, auxColumns='$state,@state.code,@state.code',
-                             hiddenColumns='_state_code')
-    assert result['columns'] == ['name','state','_state_code']
-    assert result['rows'] == [{'id':1,'name':'Alpha','state':'TAS','_state_code':'TAS'}]
-    assert provider.select(dbtable='customers', _id=1)['rows'] == [{'id':1,'name':'Alpha'}]
-    assert provider.select(dbtable='customers', _id=1, auxColumns='')['columns'] == ['name']
-    with pytest.raises(ValueError, match='not exposed'):
-        provider.select(dbtable='customers', _id=1, hiddenColumns='_state_code')
-    with pytest.raises(ValueError, match='Ambiguous'):
-        provider.select(dbtable='customers', _id=1, auxColumns='@state.name,_state_name')
+@pytest.mark.parametrize("search, ids", [("lph", [1]), ("Beta", [2]), ("missing", [])])
+def test_selector_uses_compiled_names_even_without_rows(relation_provider, search, ids):
+    from types import SimpleNamespace
+    from gramlot.db import DbPage
 
-
-def test_relation_alias_collision_is_refused(relation_provider):
-    _, shared = relation_provider
-    with pytest.raises(ValueError, match='Ambiguous'):
-        AsqueelSelect(shared).register('collision','demo.customer',identifier='id',
-            caption='name',columns=('@state.name','_state_name'))
-
-
-def test_registered_field_cannot_be_overwritten_by_auxiliary_alias(relation_provider):
-    _, shared = relation_provider
-    provider = AsqueelSelect(shared).register('customers','demo.customer',identifier='id',
-        caption='name',columns=('_state_name',))
-    with pytest.raises(ValueError, match='Ambiguous'):
-        provider.select(dbtable='customers', _id=1, auxColumns='@state.name')
+    page = DbPage()
+    page.application = SimpleNamespace(db=relation_provider)
+    result = page.dbSelect(table="demo.customer", caption_field="name", select_qs=search,
+                           auxColumns="@state.name,@state.@country.name",
+                           hiddenColumns="_state__country_name")
+    assert result["columns"] == ["name", "_state_name", "_state__country_name"]
+    assert [row["id"] for row in result["rows"]] == ids
+    for row in result["rows"]:
+        assert row["_state_name"] == ("Tasmania" if row["id"] == 1 else None)

@@ -137,8 +137,9 @@ installed: `pip install "gramlot-py-server[django]"` for
 command `gramlot` reports the same case as
 `gramlot django: asgiref is not installed. Install the extra: …`. The other
 messages of the command are in [The gramlot command](020-command.md).
-`gramlot_py_server.gallery.stage` without `gramlot-examples` stops with
-`The gallery needs gramlot-examples: …`. Install the extra `gallery`.
+Install the `gallery` extra for `gramlot_examples.site`. A menu without
+Invoice pages usually means the host lacks the required database operations.
+Check the Kajenn database and the model configuration in GP-035.
 
 **Two cores.** The package declares `gramlot`. `pip show gramlot`
 reports the version and the location of the core that Python imports. When a

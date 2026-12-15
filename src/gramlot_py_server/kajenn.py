@@ -19,6 +19,8 @@ from kajenn.exceptions import HTTPException, WebSocketDisconnect
 from kajenn.middleware.session import SessionMiddleware
 from kajenn.websocket import WebSocket
 
+from gramlot.page import UnsupportedDb
+from gramlot_py_server.storage import SiteStorage
 from gramlot_py_server import base
 from gramlot_py_server.asgi_upload import _AsgiUploadAdapter
 from gramlot_py_server.store_channel import _StoreChannel
@@ -30,21 +32,48 @@ LOGIN_MODULE = "/gramlot/kajenn-login.js"
 
 
 class _KajennDatabases:
-    """Gramlot's database access (``db(name)``, ``async_db(name)``) on a Kajenn application.
+    """A page view of the current Kajenn call. The native handler owns its transaction."""
 
-    Gramlot copies this object to each Page and PageStore as ``_database_access``.
-    A Kajenn application gives ``db`` and ``async_db`` as properties for the default
-    database. This object selects a database by name with ``get_db`` and ``get_async_db``.
-    """
+    @property
+    def db(self):
+        return self.get_db()
 
-    def __init__(self, application):
-        self.application = application
+    @property
+    def async_db(self):
+        return self.get_async_db()
 
-    def db(self, name=None):
-        return self.application.get_db(name)
+    @property
+    def storage(self):
+        """The storage of the Kajenn server: the mounts of the ``storage`` section of the site recipe.
 
-    def async_db(self, name=None):
-        return self.application.get_async_db(name)
+        A page reaches it as ``self.storage``: ``self.storage.node("lessons:notes.md").read_text()``.
+        """
+        return SiteStorage(self.server.storage)
+
+    @property
+    def db_capabilities(self):
+        """Check page eligibility without starting a transaction."""
+        if self.server is None:
+            return UnsupportedDb().capabilities
+        name = self.database_name()
+        handler = self.server.databases.get(name)
+        return handler.page_capabilities(name) if handler is not None else UnsupportedDb().capabilities
+
+    def get_db(self, name=None):
+        return self._page_database(name, asynchronous=False)
+
+    def get_async_db(self, name=None):
+        return self._page_database(name, asynchronous=True)
+
+    def _page_database(self, name, *, asynchronous):
+        resolved = self.database_name(name)
+        handler = self.server.databases.get(resolved)
+        if handler is None:
+            if name is None:
+                return UnsupportedDb()
+            raise LookupError(f"Unknown database {resolved!r}")
+        native = self.server.take_database(resolved)
+        return handler.async_page_db(native) if asynchronous else handler.page_db(native)
 
 
 class _KajennFileServer(_CollectionFileServer):
@@ -180,7 +209,7 @@ class _KajennOperations:
         return task.result()
 
 
-class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
+class Application(_KajennDatabases, _KajennOperations, _AsgiUploadAdapter, RoutedApplication):
     """A Kajenn routed application backed by ``gramlot.server.GramlotFileServer``.
 
     The application builds ``_KajennFileServer``, a ``GramlotFileServer`` with the
@@ -209,7 +238,6 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
             raise TypeError("mount_path is the mount of the Kajenn application: declare mount in the site recipe")
         super().__init__(pages, **options)
         self.gramlot_server._kajenn_operations = self
-        self.gramlot_server._database_access = _KajennDatabases(self)
         self._init_operations()
         self._init_uploads()
         self._store_channel = _StoreChannel(self.gramlot_server, self.gramlot_server._invoke, self._store_request)
@@ -223,17 +251,13 @@ class Application(_KajennOperations, _AsgiUploadAdapter, RoutedApplication):
         """The mount prefix of the browser URLs: ``/<mount>``, or ``""`` at the site root."""
         return f"/{self.mount}" if self.mount else ""
 
-    @property
-    def storage(self):
-        """The storage of the Kajenn server: the mounts of the ``storage`` section of the site recipe.
-
-        A page reaches it as ``self.storage``: ``self.storage.node("lessons:notes.md").read_text()``.
-        """
-        return self.server.storage
-
     async def __call__(self, scope, receive, send):
         # Kajenn removes the mount before dispatch. Its routed request would
         # buffer the body, so receive the binary channel directly from ASGI.
+        if scope["type"] == "http" and scope["path"].startswith("/gramlot/attachment/"):
+            headers = {key.lower(): value for key, value in scope["headers"]}
+            owner = self.owner_of(headers.get(b"cookie", b"").decode("latin-1"))
+            return await self._attachment(scope["path"], scope["method"], owner, send)
         if scope["type"] != "http" or scope["path"] != "/gramlot/upload":
             return await super().__call__(scope, receive, send)
         if scope["method"] == "POST":

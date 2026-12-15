@@ -82,7 +82,8 @@ immutable`. Error bodies are plain text.
 | other methods on the runtime, themes, assets, companions and `/app.webmanifest` | 405, `Allow: GET, HEAD` |
 | `POST /gramlot/rpc` | body: the request envelope `{"id", "pageId", "contentType", "name", "params"}` as TYTX JSON text, passed to `GramlotServer.call`; 200 `application/jsonl` with `X-TYTX-Transport: jsonl`, the RPC answer as one JSONL document (GC-230 §020): line 1 is the envelope `{"__envelope": {"id", "contentType", "value" or "error", "__blocks"}}`, then `__blocks` Bag blocks (`.tytxl`); 400 `Invalid envelope` when `call` raises `InvalidRequest` |
 | `POST /gramlot/close` | body `{"pageId": "…"}`; 200 `{"ok": true}`; 400 `Invalid JSON request` otherwise |
-| other methods on `/gramlot/*` | 405, `Allow: POST` |
+| `GET /gramlot/attachment/<page id>/<ref>` | 200, a committed chat image of a live `ChatPageStore`, only for the owner of the page; `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`; 404 `Unknown attachment` otherwise; other methods 405, `Allow: GET` |
+| other methods on the other `/gramlot/*` paths | 405, `Allow: POST` |
 
 Declare Source fragments with `@source` and mount them with `remote`;
 use `dataRpc` for endpoint values and `dataRemote` for lazy Data. See
@@ -171,6 +172,8 @@ An adapter adds its routes, the translation of its framework request into a
 
 Block ID: **GP-120-025**.
 
-Uvicorn `Application` supports the shared upload control protocol and accepts an optional `identity_provider`: a synchronous or asynchronous callable receiving the ASGI scope and returning the trusted identity for each RPC or binary upload request. The application owns authentication and record permissions. Without a provider the identity is `None`.
+Uvicorn `Application` supports the shared upload control protocol and accepts an optional `identity_provider`: a synchronous or asynchronous callable receiving the ASGI scope and returning the trusted identity for each RPC or binary upload request, and for each store WebSocket. The application owns authentication and record permissions. Without a provider the identity is `None`.
+
+Every adapter passes the identity of the store WebSocket to `GramlotServer.connect_page_channel`. Each PageStore that the socket serves, the primary page and each attached page, gives it as `request_identity` while the socket is open. Kajenn gives the avatar of the socket; Uvicorn gives the result of `identity_provider`. The PageStore `application` is the application of the page, as `Page.application`: under Kajenn it is the Kajenn `Application`. A `ChatPageStore` uses both to act as the user who wrote the message.
 
 The adapter streams bounded chunks to the application target. Its registry is process-local and does not survive a restart or coordinate multiple workers. It requests cleanup at page close, expiration and ASGI shutdown; an uncertain outcome is never proof that a file was not saved.

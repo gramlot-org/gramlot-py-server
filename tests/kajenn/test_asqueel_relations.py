@@ -26,8 +26,9 @@ def model_config():
 
 class Page(AsqueelRelations):
     relation_roots = ('app.customer',)
-    def async_db(self, name):
-        return _current_request.get().get_async_db(name)
+    @property
+    def async_db(self):
+        return _current_request.get().get_async_db(None)
 
 
 def test_relation_tree_authors_the_inspector_action():
@@ -44,6 +45,8 @@ def test_relation_tree_authors_the_inspector_action():
     assert trees[0].get_attr('favorites') == '^.favorites'
     assert not any(node.node_tag == 'details' for node in nodes)
     wire = builder.to_tytx()
+    actions = trees[0].value.get_nodes()[0]
+    assert [button.get_attr('icon') for button in actions.value.get_nodes()] == ['bookmark', 'info']
     assert 'rowActions' in wire
     assert 'treeInspect' in wire
     assert 'treeFavoriteActionState' in wire

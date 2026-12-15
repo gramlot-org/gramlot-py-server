@@ -24,12 +24,12 @@ function refusal(request, answer) {
     let sent, received;
     try {
         sent = JSON.parse(request);
-        received = JSON.parse(answer);
+        received = JSON.parse(answer.split('\n', 1)[0]);
     } catch {
         return null;
     }
     if (sent?.contentType !== 'source' || sent?.name !== 'main') return null;
-    const code = received?.error?.code;
+    const code = received?.__envelope?.error?.code;
     return code === 'not_authenticated' || code === 'not_authorized' ? code : null;
 }
 

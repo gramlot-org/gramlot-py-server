@@ -1,14 +1,12 @@
 """Serve the optional Kajenn/Asqueel gallery against a dedicated SQLite file."""
 import argparse
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from asqueel import AsqueelDb
 from kajenn import AsgiServer
 from kajenn.config.templates import DefaultConfiguration
 from kajenn_db.asqueel import AsqueelDbHandler
 from gramlot_examples.trials.kajenn_db import model
-from gramlot_py_server.gallery import stage
 from gramlot_py_server.kajenn import Application
 
 
@@ -34,16 +32,14 @@ def prepare_database(database):
     return source
 
 
-def create_site(database, folder, *, mount_path='/py'):
+def create_site(database, *, mount_path='/py'):
     source = prepare_database(database)
-    catalogs = [(TRIAL / 'catalog.json', TRIAL / 'pages')]
-    assets = stage(Path(folder), catalogs, mount_path)
     class Site(DefaultConfiguration):
         def applications_section(self, cfg):
             cfg.databases(handler_class=AsqueelDbHandler).database(code='default', source=source)
             cfg.applications().application(
                 code='pages', mount=mount_path.strip('/'), app_class=Application,
-                pages=folder, assets=assets, websocket=True,
+                pages=TRIAL / 'pages', websocket=True,
             ).request(body='raw')
     return AsgiServer(config=Site)
 
@@ -54,11 +50,10 @@ def main():
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8768)
     options = parser.parse_args()
-    with TemporaryDirectory(prefix='gramlot-kajenn-db-gallery-') as folder:
-        server = create_site(options.database, folder)
-        print(f'Kajenn/Asqueel gallery: http://{options.host}:{options.port}/py/', flush=True)
-        print(f'SQLite: {options.database.resolve()} (existing records are preserved)', flush=True)
-        server.serve(host=options.host, port=options.port)
+    server = create_site(options.database)
+    print(f'Kajenn/Asqueel gallery: http://{options.host}:{options.port}/py/91-kajenn_db/01_customer', flush=True)
+    print(f'SQLite: {options.database.resolve()} (existing records are preserved)', flush=True)
+    server.serve(host=options.host, port=options.port)
 
 
 if __name__ == '__main__':

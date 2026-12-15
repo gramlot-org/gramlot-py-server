@@ -1,5 +1,6 @@
 """Read-only invoice data with cache writes confined to the prepared trial schema."""
 import importlib.util
+from types import SimpleNamespace
 import os
 
 import pytest
@@ -10,7 +11,7 @@ from gramlot_py_server.gallery.base.cached_trial import create_database
 
 
 def page_module():
-    path=Path(gramlot_examples.__file__).parent/'base/pages/84-cached-selection/01-invoice_rows.py'
+    path=Path(gramlot_examples.__file__).parent/'asqueel_gallery/pages/84-cached-selection/01-invoice_rows.py'
     spec=importlib.util.spec_from_file_location('cached_trial_page',path)
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
@@ -18,7 +19,7 @@ def page_module():
 
 @pytest.mark.skipif(os.environ.get("GRAMLOT_CACHED_TRIAL_DB") != "1", reason="requires the explicitly prepared local XL cache database")
 def test_cached_trial_resident_windows_server_criteria_and_cleanup():
-    module=page_module();database=create_database();store=module.PageStore();store.database=database;store.start()
+    module=page_module();database=create_database();store=module.PageStore();store._application=lambda: SimpleNamespace(invoices=SimpleNamespace(cached_database=database, cache_threshold=1000));store.start()
     def request(limit='500000',seed='',sorted_by='',start=0,count=200,refresh=False):
         store.publish('selection_request',dict(request_id='test',limit=limit,seed=seed,sorted_by=sorted_by,start=start,count=count,refresh=refresh))
         result=store.data['selection_window']
@@ -48,11 +49,11 @@ def test_cached_trial_resident_windows_server_criteria_and_cleanup():
         assert request()['window']['total']==410429
         assert request(limit='1000')['mode']=='resident'
         request()
-        owner=store._owner
     finally:
+        owner = store._owner
         store.close()
         with database.open() as mydb:
-            assert mydb.table('_asql_._asql_cached_fetch').query(where='$owner=:owner',owner=store._owner).count()==0
+            assert mydb.table('_asql_._asql_cached_fetch').query(where='$owner=:owner',owner=owner).count()==0
         database.close()
 
 
@@ -66,6 +67,8 @@ def test_threshold_uses_actual_count_and_is_configurable():
     from unittest.mock import Mock
     module = page_module()
     store = module.PageStore()
+    application = SimpleNamespace(invoices=SimpleNamespace(cache_threshold=1000))
+    store._application = lambda: application
     store.start()
     try:
         session, table = Mock(), Mock()
@@ -81,7 +84,7 @@ def test_threshold_uses_actual_count_and_is_configurable():
         table.query.return_value.fetch.assert_called_once_with(destinationName=store._owner + ':rows')
         assert store._cached
         store._cached = False
-        store.cache_threshold = 2000
+        store.application.invoices.cache_threshold = 2000
         table.reset_mock()
         table.query.return_value.fetch.return_value = []
         store._load_selection(session, table, '500000')

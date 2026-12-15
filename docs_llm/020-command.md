@@ -154,11 +154,8 @@ that the browser uses the new process's port and mount path.
 Block ID: **GP-020-030**.
 
 Hosted Python and Node galleries can display a footer link to a serverless ZIP.
-For a Python gallery, give the URL of the ZIP to `stage` as
-`serverless_download_url`, for example `/downloads/gramlot-gallery-serverless.zip`.
-The deployment serves that static file. The gallery does not make an archive for
-each request. Omit the argument when no archive is available. Custom gallery
-subclasses use `serverless_download_url` (Python) or `serverlessDownloadUrl` (JavaScript).
+The deployment owns the static file and its URL. Only configure a link
+when the archive is available.
 
 Build the archive with `gramlot-serverless gallery OUTPUT`, include the complete
 output directory, and tell users to unzip it and open `index.html`. Both hosted
@@ -171,34 +168,11 @@ Workers. Its named endpoints execute locally, without a Python or Node server.
 
 Block ID: **GP-020-035**.
 
-`gramlot_py_server.gallery.stage` adds **Tools and IDE** to every Python gallery. This category combines
-**Live Source playground**, **Browse a directory on disk** and the IDE.
-The directory tree uses `file_system_tree` and `FileSystemLogic` with the host
-filesystem endpoints, loads subfolders on expansion, and exposes only the
-disposable sample documents. It is read-only, including when IDE saves are enabled.
-
-Open its IDE page to edit
-Python, JSON, HTML, Markdown or Typst sample documents. The host automatically opens
-a temporary copy of the package's sample directory; other server directories are
-not accessible. The copy excludes `__pycache__`, dot-prefixed entries and compiled
-Python files (`.pyc` and `.pyo`), including inside subdirectories. Ordinary
-document folders are preserved. Opening a Python document never executes it.
-
-By default, changes stay in the browser draft. Undo, Redo and Revert remain
-available, but Save is disabled and the host rejects document writes. To allow
-explicit saving of gallery lesson sources and files in the temporary sample workspace,
-pass `remote_edit=True` to `stage` in the script of a local host:
-
-```python
-assets = stage(folder, catalogs, prefix, remote_edit=True)
-```
-
-The argument has the same effect with all five adapters. It is a host setting,
-not a client preference or an authentication mechanism. Keep it false on the
-public demo. Save writes lesson sources to the installed examples location. Use
-an editable source checkout to keep your own copy. To reload and execute the
-updated Python page, also pass `reload=True` to the `serve` of the adapter.
-Each call of `stage` writes a new copy of the IDE sample workspace.
+Run `python -m gramlot_examples.site --server kajenn` to open the folder
+galleries. On a private development checkout, `--remote-edit` enables
+saving the Python file of a lesson. Changes affect the source directory.
+Keep remote editing off on public sites. A separate IDE workspace needs
+explicit roots and its own write permission.
 
 The reusable `gramlot_py_server.ide.stage_ide(pages, roots=[...], remote_edit=False)`
 stages the IDE using Page.gramlots and the standard bootstrap. `FileSystemPageMixin`

@@ -79,11 +79,11 @@ Block ID: **GP-010-015**.
 `Page.css` is a tuple of stylesheet URLs, written as in `<link href>`. The
 server loads the theme of the page before them: the base theme `gramlot-base`,
 which every page has without a line in `Page.css`. `Page.css` lists what follows
-the theme, such as an overlay of the core and the stylesheets of the application:
+the theme, such as an appearance overlay of the core and the stylesheets of the application:
 
 ```python
 class Page(BasePage):
-    css = ("/themes/gramlot-compact/theme.css", "orders-print.css")
+    css = ("/themes/appearances/tonal.css", "orders-print.css")
 ```
 
 A page replaces the base theme with `css_theme = "<name>"` and loads none with
@@ -91,7 +91,7 @@ A page replaces the base theme with `css_theme = "<name>"` and loads none with
 `css_theme` of `GramlotServer`, the base theme of the server: it stays
 `gramlot-base` for every page, and `Page.css_theme` is the only way to change it.
 
-A root-relative URL (`/themes/gramlot-compact/theme.css`) receives the mount
+A root-relative URL (`/themes/appearances/tonal.css`) receives the mount
 prefix once: the adapter serves it from the themes of the core. A relative URL
 (`orders-print.css`) and an absolute URL stay as written. A `Page.css`
 URL that points inside the pages folder is served by the companion rule when it
@@ -204,13 +204,15 @@ verified dynamic module files and load only on first use on HTTP hosts.
 
 Block ID: **GP-010-045**.
 
-`checkBoxText(dbtable=..., popup=True)` uses the configured `DatabaseSelectors`
-service. The request contains `_querystring=""` and `limit=None`: SQLAlchemy,
-Django and Asqueel providers return the complete eligible list, preserving their
-registered tables, fields, filters and ordering. An ordinary `dbSelect` continues
-to request a positive limit. SQL `condition` remains Asqueel-only.
+Use `from gramlot.db import DbPage` for a page with database selectors.
+`checkBoxText(table="invc.state", popup=True)` uses its `dbSelect` endpoint
+with `select_qs=""` and `limit=None` to return the complete eligible list.
+A search from `dbSelect` uses a positive limit. Selection by key sends
+`select_id`. The table belongs to the configured model. A widget may override
+its caption with `caption_field`. The page uses the host's database and
+declares the required operations through its base class.
 
-For `checkBoxText(method=...)`, the application endpoint returns the complete
+For `checkBoxText(select_method=...)`, the application endpoint returns the complete
 `{rows, identifier, caption}` response. There is no search or paging in this
 component. Use bounded option sets, rather than loading an unrestricted large
 table. Missing selected codes remain in Data when the option list changes.

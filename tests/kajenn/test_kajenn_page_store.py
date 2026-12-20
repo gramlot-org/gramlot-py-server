@@ -47,7 +47,50 @@ class KajennChannelSites:
 
 
 class TestPageStore(KajennChannelSites, PageStoreChecks):
-    pass
+    retains_pages = True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ack", [True, False])
+    async def test_soft_pause_is_local_and_preserves_owned_store(self, ack):
+        class Site(DefaultConfiguration):
+            def applications_section(self, cfg):
+                apps = cfg.applications()
+                for code in ("first", "second"):
+                    apps.application(code=code, mount=code, app_class=Application,
+                                     pages=PAGES, websocket=True).request(body="raw")
+
+        server = AsgiServer(config=Site)
+        app = server.applications["first"]
+        async with running_kajenn(server), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=server), base_url="http://test") as client:
+            page_id, cookie = await open_page(client, "/first")
+            assert "pageStoreReconnect" in app.gramlot_server.capabilities
+            owner = client.cookies["gramlot_owner"]
+            store = app.gramlot_server.page_store(page_id, owner=owner)
+            async with channel(server, cookie, page_id, prefix="/first") as (opened, send, receive):
+                assert opened["type"] == "websocket.accept"
+                await send(dict(op="subscribe", binderId="a", path="order"))
+                assert server_message((await receive())["text"])["value"].get_item("quantity") == "2"
+                pause = asyncio.create_task(app.soft_pause(timeout=5 if ack else 0.1))
+                assert server_message((await receive())["text"]) == dict(op="prepare_suspend", pageId=page_id)
+                assert not pause.done()
+                if ack:
+                    await send(dict(op="ready_to_suspend"))
+                await asyncio.wait_for(pause, 1)
+                assert (await receive())["code"] == 1013
+            assert (await client.get("/first/")).status_code == 503
+            assert (await client.get("/second/")).status_code == 200
+            assert not app._store_sockets
+            assert not app.gramlot_server._page_channels
+            store.data.set_item("order.quantity", "4")
+            app.soft_resume()
+            async with channel(server, "gramlot_owner=other", page_id, prefix="/first") as (opened, *_):
+                assert opened["type"] == "websocket.close"
+            async with channel(server, cookie, page_id, prefix="/first") as (opened, send, receive):
+                assert opened["type"] == "websocket.accept"
+                assert app.gramlot_server.page_store(page_id, owner=owner) is store
+                await send(dict(op="subscribe", binderId="a", path="order"))
+                assert server_message((await receive())["text"])["value"].get_item("quantity") == "4"
 
 
 @pytest.mark.asyncio

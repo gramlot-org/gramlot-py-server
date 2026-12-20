@@ -10,6 +10,28 @@ Derived from a guide of the archived gramlot-uvicorn repository.
 
 ## 005 · Automated checks
 
+2026-12-20. The development adapter passed 404 tests against the
+released core with three optional skips. The two Chromium SPA cases
+also passed separately in local and subprocess modes against both the
+released core and candidate 4011ba87. They check the shared snapshot
+while one tab is disconnected and after reconnect. The XL cache
+database test requires a separately prepared local database.
+Chromium also verified the two ends of the intercepted WebSocket
+disconnect, rejection of both pending calls, recovery of the original
+Kajenn page, and permanent Uvicorn closure. The SQLite customer check
+passed with the same core.
+Asqueel 0.10.13 uses the native projection names `_at_state_name`
+and `_at_state_at_country_name`. The collision and hidden-column
+checks exercise those names without adapter translation.
+
+2026-12-17. The Kajenn soft pause test covers two independent mounts,
+HTTP 503 and 200, WebSocket close 1013, rejected foreign ownership, the
+same page store and a fresh snapshot after resume. The full adapter run
+passed 402 tests with three skips. With the updated browser runtime,
+Chromium and WebKit each completed two pause/resume cycles with four
+retained page IDs and editable nested views.
+
+
 IDE image annotations, 2026-11-05: document_read returns PNG/JPEG/WebP images and their separately stored TYTX annotation Bag. The existing workspace size limit and Remote Edit gate apply; document_create and document_save retain exclusive creation and revision checks. Existing filesystem and image-companion tests pass (8), as do the Uvicorn IDE checks (3); Chromium and WebKit verified save, original-image preservation and reopening against the updated server and core runtime, including a server restart. The documentation checker is blocked by an existing identity inconsistency in the modified GP-010 pair. IDE upload now uses the shared uploader and an application-owned workspace target, preserving the original and refusing existing names. Nine filesystem/image tests and three Uvicorn IDE tests pass; Chromium/WebKit verified upload, annotate, save and reopen.
 
 Block ID: **GP-910-005**.

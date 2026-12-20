@@ -49,6 +49,8 @@ async def open_page(client, prefix=""):
 
 
 class PageStoreChecks:
+    retains_pages = False
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize("operation", ["change", "publish"])
     async def test_feedback_reaches_peer_before_synchronous_recipe_finishes(self, tmp_path, operation):
@@ -276,8 +278,20 @@ class PageStore(BaseStore):
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
-    async def test_rpc_source_errors_and_reverse_completion_share_the_binder_channel(self):
+    async def test_rpc_source_errors_and_reverse_completion_share_the_binder_channel(self, monkeypatch):
         app = self.create_application(PAGES, websocket=True)
+        # Keep the first dispatch pending through the binder snapshot. A fixed
+        # sleep can finish before the next request even starts on a busy runner.
+        started, release = asyncio.Event(), asyncio.Event()
+        dispatch = app.gramlot_server.call
+
+        async def ordered_call(text, *, owner, identity=None):
+            if from_tytx(text)["id"] == "slow":
+                started.set()
+                await release.wait()
+            return await dispatch(text, owner=owner, identity=identity)
+
+        monkeypatch.setattr(app.gramlot_server, "call", ordered_call)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             primary, cookie = await open_page(client)
             async with channel(app, cookie, primary) as (_, send, receive):
@@ -286,13 +300,16 @@ class PageStore(BaseStore):
                 main = server_message((await receive(timeout=30))["text"])
                 assert main["id"] == "main" and main["pageId"] == primary
                 assert main["contentType"] == "source" and isinstance(main["value"], Bag)
-                await send(rpc("slow", "delayed_echo", value="late", delay=0.05))
+                await send(rpc("slow", "delayed_echo", value="late", delay=0))
+                await asyncio.wait_for(started.wait(), 2)
                 await send(rpc("fast", value="early"))
                 first = server_message((await receive())["text"])
                 assert (first["id"], first["value"]) == ("fast", "early")
                 await send(dict(op="subscribe", binderId="a", path="order"))
                 assert server_message((await receive())["text"])["op"] == "snapshot"
-                assert server_message((await receive())["text"])["id"] == "slow"
+                release.set()
+                second = server_message((await receive())["text"])
+                assert (second["id"], second["value"]) == ("slow", "late")
                 for call_id, name, code in [
                     ("failed", "failing", "application_error"),
                     ("missing", "not_declared", "not_found"),
@@ -358,7 +375,7 @@ class PageStore(BaseStore):
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
-    async def test_disconnect_cancels_inflight_dispatch_and_releases_pages(self, monkeypatch):
+    async def test_disconnect_cancels_inflight_dispatch_and_releases_channel(self, monkeypatch):
         app = self.create_application(PAGES, websocket=True)
         started, cancelled = asyncio.Event(), asyncio.Event()
         async def waiting():
@@ -377,7 +394,7 @@ class PageStore(BaseStore):
                 await asyncio.wait_for(started.wait(), 2)
             assert cancelled.is_set()
             assert not app._store_channel._store_channels
-            assert primary not in app.gramlot_server._pages
+            assert (primary in app.gramlot_server._pages) is self.retains_pages
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
@@ -427,8 +444,8 @@ class PageStore(BaseStore):
                 assert server_message(rpc.text)["value"] == "HTTP"
                 await send(dict(op="unsubscribe", binderId="b"))
                 await send(dict(op="change", binderId="a", path="status", evt="del", value=None, attr={}))
-            assert page_id not in app.gramlot_server._pages
-            assert page_id not in app.gramlot_server._page_stores
+            assert (page_id in app.gramlot_server._pages) is self.retains_pages
+            assert (page_id in app.gramlot_server._page_stores) is self.retains_pages
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
@@ -457,7 +474,7 @@ class PageStore(BaseStore):
                 assert child not in app.gramlot_server._pages
                 assert child not in app._store_channel._store_channels
             assert not app._store_channel._store_channels
-            assert not app.gramlot_server._page_stores
+            assert set(app.gramlot_server._page_stores) == ({primary} if self.retains_pages else set())
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
@@ -511,7 +528,7 @@ class PageStore(BaseStore):
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
-    async def test_primary_disconnect_closes_every_attached_store(self):
+    async def test_primary_disconnect_releases_every_attached_channel(self):
         app = self.create_application(PAGES, websocket=True)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             primary, cookie = await open_page(client)
@@ -523,8 +540,10 @@ class PageStore(BaseStore):
                     await receive()
                 assert set(app._store_channel._store_channels) == {primary, child}
             assert not app._store_channel._store_channels
-            assert not app.gramlot_server._pages
-            assert not app.gramlot_server._page_stores
+            expected = {primary, child} if self.retains_pages else set()
+            assert set(app.gramlot_server._pages) == expected
+            assert set(app.gramlot_server._page_stores) == expected
+            assert not app.gramlot_server._page_channels
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio

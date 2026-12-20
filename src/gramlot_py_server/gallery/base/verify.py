@@ -27,10 +27,10 @@ def verify():
             caption = pages.caption_field(key)
             columns = [pkey, caption, "@state.name"]
             first = pages.query(key, columns, [], [pkey], 1).fetch()
-            assert first and list(first[0]) == [pkey, caption, "_state_name"]
+            assert first and list(first[0]) == [pkey, caption, "_at_state_name"]
             identity = [[pkey, "exact", first[0][pkey]]]
             assert pages.query(key, columns, identity, [], 1).fetch() == first
-            assert pages.query(key, [*columns, "_state_name"], identity, [], 1).fetch() == first
+            assert pages.query(key, [*columns, "_at_state_name"], identity, [], 1).fetch() == first
             for operator in ("startswith", "istartswith", "contains", "icontains"):
                 condition = [caption, operator, first[0][caption][:1]]
                 assert pages.query(key, columns, [*identity, condition], [], 1).fetch() == first

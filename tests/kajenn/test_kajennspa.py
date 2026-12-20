@@ -407,3 +407,35 @@ async def test_page_and_store_select_kajenn_databases_by_name(tmp_path, with_def
     finally:
         await call.run_cleanups()
         server.requests.unregister(call)
+
+
+@pytest.mark.asyncio
+async def test_soft_pause_waits_for_both_spa_tabs(tmp_path):
+    async with running(tmp_path) as server, httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=server), base_url="http://test:8000"
+    ) as client:
+        app = server.applications["demo"]
+        prefix = "/demo/pages"
+        first, cookie = await open_page(client, prefix)
+        second, _ = await open_page(client, prefix)
+        async with (
+            channel(server, cookie, first, prefix=prefix) as (_, send, recv),
+            channel(server, cookie, second, prefix=prefix) as (_, send_b, recv_b),
+        ):
+            pause = asyncio.create_task(app.soft_pause())
+            for receive, page in [(recv, first), (recv_b, second)]:
+                assert server_message((await receive())["text"]) == dict(op="prepare_suspend", pageId=page)
+            await send({"op": "ready_to_suspend"})
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(asyncio.shield(pause), 0.05)
+            await send_b({"op": "ready_to_suspend"})
+            await asyncio.wait_for(pause, 1)
+            assert (await recv())["code"] == (await recv_b())["code"] == 1013
+        app.soft_resume()
+        for pid in (first, second):
+            async with channel(server, cookie, pid, prefix=prefix) as (opened, send, recv):
+                assert opened["type"] == "websocket.accept"
+                await send({"op": "resume"})
+                assert server_message((await recv())["text"]) == dict(op="resumed", pageId=pid)
+                await send({"op": "subscribe", "binderId": "a", "path": "editor"})
+                assert server_message((await recv())["text"])["op"] == "snapshot"

@@ -145,8 +145,11 @@ async def test_two_tabs_recover_after_login_and_network_loss(tmp_path, options):
             socket_a.transport.abort()
             await a.wait_for_function("gramlot._pageStore.reconnecting")
             await write(a, "offline edit")
+            # A disconnected tab cannot publish a draft. The adapter owns the
+            # shared snapshot, not the presentation of a suspended editor.
+            assert (await details(b))["text"] == "signed B"
+            await expect(b.locator("#mirror")).to_have_text("signed B")
             await write(b, "authoritative")
-            await expect(a.locator("#editor")).to_have_value("offline edit")
             async with asyncio.timeout(5):
                 while (await details(b))["text"] != "authoritative":
                     await asyncio.sleep(0.02)
@@ -155,6 +158,8 @@ async def test_two_tabs_recover_after_login_and_network_loss(tmp_path, options):
                 "authoritative", timeout=10000
             )
             await expect(a.locator("#editor")).to_have_value("authoritative")
+            assert (await details(a))["text"] == "authoritative"
+            await expect(b.locator("#mirror")).to_have_text("authoritative")
             await write(a, "after recovery")
             await expect(b.locator("#mirror")).to_have_text("after recovery")
             await write(b, "reverse after recovery")

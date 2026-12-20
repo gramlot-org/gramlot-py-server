@@ -20,6 +20,7 @@ from .kajenn import (
     _KajennDatabases,
     _KajennFileServer,
     _KajennOperations,
+    _KajennPause,
 )
 from .store_channel import _StoreChannel
 from .terminal_channel import _TerminalChannel
@@ -224,10 +225,12 @@ class PagesDispatcher(_KajennOperations, base.Adapter, RoutingClass):
         return self.application.result_wrapper(reply.body, media_type=reply.content_type)
 
     async def serve_socket(self, socket, scope, owner):
-        channel = (
-            self._terminal_channel if scope["path"] == "/gramlot/terminal" else self._store_channel
-        )
-        await channel.serve(
+        if scope["path"] == "/gramlot/store":
+            await self.application._serve_store(
+                self._store_channel, socket, scope, owner=owner, identity=scope.get("auth")
+            )
+            return
+        await self._terminal_channel.serve(
             socket,
             scope,
             owner=owner,
@@ -237,7 +240,7 @@ class PagesDispatcher(_KajennOperations, base.Adapter, RoutingClass):
         )
 
 
-class Application(_KajennDatabases, SpaApplicationBase):
+class Application(_KajennPause, _KajennDatabases, SpaApplicationBase):
     """Mount typed API routes and one or more Gramlot page dispatchers together."""
 
     registry_class = _Registry
@@ -245,6 +248,8 @@ class Application(_KajennDatabases, SpaApplicationBase):
 
     def __init__(self, pages=None, *, branch="pages", websocket=True, **kwargs):
         super().__init__(**kwargs)
+        self._store_sockets = set()
+        self._pausing = False
         self._dispatchers = {}
         self._page_identity = ContextVar("gramlot_page_identity", default=None)
         if pages is not None:

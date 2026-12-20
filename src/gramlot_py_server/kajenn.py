@@ -209,7 +209,59 @@ class _KajennOperations:
         return task.result()
 
 
-class Application(_KajennDatabases, _KajennOperations, _AsgiUploadAdapter, RoutedApplication):
+class _SocketPause:
+    def __init__(self):
+        loop = asyncio.get_running_loop()
+        self.prepare = loop.create_future()
+        self.ready = loop.create_future()
+        self.stop = loop.create_future()
+        self.closed = asyncio.Event()
+
+
+class _KajennPause:
+    """One bounded preparation barrier across all PageStore branches of this mount."""
+
+    async def soft_pause(self, *, timeout=5.0):
+        if self._pausing:
+            raise RuntimeError("Soft pause already in progress")
+        self._pausing = True
+        pending = tuple(self._store_sockets)
+        try:
+            for pause in pending:
+                pause.prepare.set_result(None)
+            if pending:
+                await asyncio.wait([pause.ready for pause in pending], timeout=timeout)
+            self.server.disable_application(self.code)
+        finally:
+            for pause in pending:
+                pause.stop.set_result(None)
+            try:
+                await asyncio.gather(*(pause.closed.wait() for pause in pending))
+            finally:
+                self._pausing = False
+
+    def soft_resume(self):
+        if self._pausing:
+            raise RuntimeError("Soft pause still in progress")
+        self.server.enable_application(self.code)
+
+    async def _serve_store(self, channel, socket, scope, **options):
+        if self._pausing or self.server.refusal(self) is not None:
+            await socket.refuse(1013)
+            return
+        pause = _SocketPause()
+        self._store_sockets.add(pause)
+        try:
+            await channel.serve(socket, scope, path="/gramlot/store",
+                                disconnect_error=WebSocketDisconnect, pause=pause, **options)
+        finally:
+            self._store_sockets.remove(pause)
+            if not pause.ready.done():
+                pause.ready.set_result(None)
+            pause.closed.set()
+
+
+class Application(_KajennPause, _KajennDatabases, _KajennOperations, _AsgiUploadAdapter, RoutedApplication):
     """A Kajenn routed application backed by ``gramlot.server.GramlotFileServer``.
 
     The application builds ``_KajennFileServer``, a ``GramlotFileServer`` with the
@@ -240,7 +292,13 @@ class Application(_KajennDatabases, _KajennOperations, _AsgiUploadAdapter, Route
         self.gramlot_server._kajenn_operations = self
         self._init_operations()
         self._init_uploads()
-        self._store_channel = _StoreChannel(self.gramlot_server, self.gramlot_server._invoke, self._store_request)
+        self.gramlot_server.keep_pages_on_disconnect = websocket
+        self._store_sockets = set()
+        self._pausing = False
+        self._store_channel = _StoreChannel(
+            self.gramlot_server, self.gramlot_server._invoke, self._store_request,
+            keep_pages_on_disconnect=websocket,
+        )
         self._terminal_channel = _TerminalChannel(self.gramlot_server, self._operation)
         self.gramlot_server.websocket_url = "/gramlot/store" if websocket else None
         if self.mount != "" and not re.fullmatch(r"[a-z][a-z0-9_-]*", self.mount or ""):
@@ -358,9 +416,8 @@ class Application(_KajennDatabases, _KajennOperations, _AsgiUploadAdapter, Route
                     identity=identity,
                 )
                 return
-            await self._store_channel.serve(
-                socket, scope, owner=socket.cookies.get(self.OWNER_COOKIE),
-                path="/gramlot/store", disconnect_error=WebSocketDisconnect,
+            await self._serve_store(
+                self._store_channel, socket, scope, owner=socket.cookies.get(self.OWNER_COOKIE),
                 identity=identity, resolve_identity=lambda: self.call_identity(scope),
             )
         finally:

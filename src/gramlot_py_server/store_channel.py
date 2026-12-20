@@ -49,7 +49,7 @@ class _StoreChannel:
         async with store.lock:
             return await self.invoke(store.lock.delegate(function), *args)
 
-    async def serve(self, socket, scope, *, owner, path, disconnect_error, identity=None, resolve_identity=None):
+    async def serve(self, socket, scope, *, owner, path, disconnect_error, identity=None, resolve_identity=None, pause=None):
         """One primary socket multiplexes owned page stores and asynchronous RPC.
 
         ``identity`` is the trusted identity of the socket. Each attached store gives it as
@@ -138,10 +138,19 @@ class _StoreChannel:
                 await socket.accept()
             incoming = asyncio.create_task(socket.receive_text())
             writer = asyncio.create_task(write_updates())
+            signals = () if pause is None else (pause.prepare, pause.stop)
             while True:
                 completed, _ = await asyncio.wait(
-                    (incoming, writer, *calls.values()), timeout=self.gramlot_server.page_ttl,
+                    (incoming, writer, *calls.values(), *signals), timeout=self.gramlot_server.page_ttl,
                     return_when=asyncio.FIRST_COMPLETED)
+                if pause is not None and pause.stop in completed:
+                    writer.cancel()
+                    await asyncio.gather(writer, return_exceptions=True)
+                    await socket.close(1013, "Server temporarily unavailable")
+                    return
+                if pause is not None and pause.prepare in completed:
+                    signals = (pause.stop,)
+                    outgoing.put_nowait((page_id, to_tytx(dict(op="prepare_suspend", pageId=page_id))))
                 if not completed:
                     async with self.request_context():
                         for target in pages:
@@ -167,6 +176,18 @@ class _StoreChannel:
                         raise ValueError("Invalid page identity")
                     target = message["pageId"]
                     operation = message.get("op")
+                    if operation == "resume":
+                        if pause is None or target != page_id:
+                            raise ValueError("Unexpected resume request")
+                        await send_text(to_tytx(dict(op="resumed", pageId=page_id)))
+                        incoming = asyncio.create_task(socket.receive_text())
+                        continue
+                    if operation == "ready_to_suspend":
+                        if pause is None or not pause.prepare.done() or target != page_id or pause.ready.done():
+                            raise ValueError("Unexpected suspension acknowledgement")
+                        pause.ready.set_result(None)
+                        incoming = asyncio.create_task(socket.receive_text())
+                        continue
                     if operation == "attach":
                         if target in self._store_channels:
                             raise ValueError("Page already has a store channel")

@@ -376,8 +376,35 @@ The WebSocket option is off by default. For the PageStore lessons, mount the Adv
 pages of `gramlot-examples` with `websocket=True`. The
 same channel contract is tested on Uvicorn and Kajenn; real-browser tests cover
 nested iframe/popup routing, publication metadata and recursive closure. Stores
-remain process-local and are closed when their primary connection is lost;
-this integration does not add persistence or reconnect/replay.
+remain process-local. Kajenn advertises `pageStoreReconnect` on WebSocket
+pages. Losing the socket cancels pending calls and releases subscriptions.
+The same owner may reconnect to the retained page until explicit closure
+or expiry. The server supplies fresh authorized snapshots. Calls and edits
+are never replayed.
+
+From trusted server code on the Kajenn event loop, use
+`await application.soft_pause(timeout=5.0)` on the selected Kajenn or Kajenn SPA
+application. The default preparation budget is five seconds across all tabs.
+New PageStore connections wait for recovery. Each connected root displays
+one modal, forwards the warning to its attached pages and confirms once
+their pending PageStore calls finish. A silent tab consumes at most that
+preparation budget. Channel cleanup follows separately.
+
+Use `gramlot.subscribe('onBeforeSuspend', callback)` for synchronous local
+preparation. New PageStore calls and edits are blocked. The handshake
+does not await arbitrary application promises or independent HTTP requests.
+After a planned pause the primary channel waits for the application's
+`resumed` response to `resume` before reattaching frames and subscriptions.
+Use `gramlot.subscribe('onResume', callback)` after authorized snapshots
+and descendants return. Unexpected disconnects have no advance warning.
+
+After preparation Kajenn disables that mount (HTTP 503) and closes its active PageStore channels
+with 1013. Wait for the pause to finish before calling
+`application.soft_resume()`. Other mounts continue to serve requests.
+These methods do not install public administration routes. They do not
+unload code, restart workers, replace the application, or persist a page
+across a process exit. Explicit page closure and the normal page lifetime
+still apply. Use the same live process for the returning connection.
 
 A PageStore's `on_startup` task runs on the Kajenn event loop. Its
 `run_sync(function, ...)` enters the same registered operation as the store

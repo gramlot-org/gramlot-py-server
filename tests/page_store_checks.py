@@ -278,8 +278,20 @@ class PageStore(BaseStore):
         app.gramlot_server.close_all()
 
     @pytest.mark.asyncio
-    async def test_rpc_source_errors_and_reverse_completion_share_the_binder_channel(self):
+    async def test_rpc_source_errors_and_reverse_completion_share_the_binder_channel(self, monkeypatch):
         app = self.create_application(PAGES, websocket=True)
+        # Keep the first dispatch pending through the binder snapshot. A fixed
+        # sleep can finish before the next request even starts on a busy runner.
+        started, release = asyncio.Event(), asyncio.Event()
+        dispatch = app.gramlot_server.call
+
+        async def ordered_call(text, *, owner, identity=None):
+            if from_tytx(text)["id"] == "slow":
+                started.set()
+                await release.wait()
+            return await dispatch(text, owner=owner, identity=identity)
+
+        monkeypatch.setattr(app.gramlot_server, "call", ordered_call)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             primary, cookie = await open_page(client)
             async with channel(app, cookie, primary) as (_, send, receive):
@@ -288,13 +300,16 @@ class PageStore(BaseStore):
                 main = server_message((await receive(timeout=30))["text"])
                 assert main["id"] == "main" and main["pageId"] == primary
                 assert main["contentType"] == "source" and isinstance(main["value"], Bag)
-                await send(rpc("slow", "delayed_echo", value="late", delay=0.05))
+                await send(rpc("slow", "delayed_echo", value="late", delay=0))
+                await asyncio.wait_for(started.wait(), 2)
                 await send(rpc("fast", value="early"))
                 first = server_message((await receive())["text"])
                 assert (first["id"], first["value"]) == ("fast", "early")
                 await send(dict(op="subscribe", binderId="a", path="order"))
                 assert server_message((await receive())["text"])["op"] == "snapshot"
-                assert server_message((await receive())["text"])["id"] == "slow"
+                release.set()
+                second = server_message((await receive())["text"])
+                assert (second["id"], second["value"]) == ("slow", "late")
                 for call_id, name, code in [
                     ("failed", "failing", "application_error"),
                     ("missing", "not_declared", "not_found"),

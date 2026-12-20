@@ -7,6 +7,22 @@ in `.github/release-notes/`.
 
 ## [Unreleased]
 
+### Added
+
+- Pause a Kajenn or Kajenn SPA mount with `await application.soft_pause()`
+  and resume it with `application.soft_resume()`. A cooperating browser
+  lets the page family finish pending PageStore calls within the preparation
+  deadline and restores authorized snapshots on resume.
+
+### Changed
+
+- Kajenn WebSocket pages can reconnect after a transport loss with the
+  same owner and page ID while the page is retained in the same process.
+  An unexpected loss rejects pending calls. The client does not replay
+  edits or requests. Uvicorn keeps its terminal disconnect behavior.
+- Align the relation examples and verification with Asqueel's native
+  `_at_state_name` projection for `@state.name`.
+
 ## [0.6.1] — 2026-12-15
 
 ### Changed

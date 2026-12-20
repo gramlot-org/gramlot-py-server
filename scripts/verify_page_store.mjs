@@ -274,19 +274,21 @@ try {
             assert.deepEqual(socketSources, []);
             console.log(`${engine}: one family protocol, publish/RPC/binders, nested popup closure, Source removal and native primary closure passed`);
 
-            // The server side closes the socket while calls are pending. This adapter does not announce
-            // pageStoreReconnect, so the channel fails: each pending call rejects, and no error is uncaught.
+            // Both hosts reject in-flight calls. Kajenn retains the page, while
+            // Uvicorn closes the channel permanently.
+            const retained = environment === 'kajenn';
             const dropped = await context.newPage();
             const droppedErrors = [];
             dropped.on('pageerror', error => droppedErrors.push(error.message));
-            let storeRoute = null;
+            let storeRoute, serverRoute;
             await dropped.routeWebSocket(/\/gramlot\/store/, route => {
-                route.connectToServer();
+                serverRoute = route.connectToServer();
                 storeRoute = route;
             });
             await dropped.goto(`http://127.0.0.1:${port}/py/`);
             await dropped.waitForFunction(() => window.gramlot?.data.getItem('view.order.quantity') === '2');
-            assert.equal(await dropped.evaluate(() => window.gramlot.capabilities.includes('pageStoreReconnect')), false);
+            assert.equal(await dropped.evaluate(() => window.gramlot.capabilities.includes('pageStoreReconnect')), retained);
+            const originalId = await dropped.evaluate(() => window.gramlot.pageId);
             await dropped.evaluate(() => {
                 const rpc = window.gramlot.rpc;
                 window.pendingCalls = Promise.allSettled([
@@ -295,16 +297,29 @@ try {
                 ]).then(results => results.map(result => result.status === 'rejected' ? result.reason.message : result.value));
             });
             await dropped.waitForFunction(() => [...window.gramlot._pageStore.calls.values()].filter(call => call.sent).length === 2);
-            await storeRoute.close({code: 1011, reason: 'server closed the socket'});
-            const disconnect = await dropped.evaluate(async () => {
-                const outcomes = await window.pendingCalls;
-                let later;
-                try { await window.gramlot.rpc.call('data', 'echo', {value: 'after'}); } catch (error) { later = error.message; }
+            // Close both ends of the intercepted connection. A client-only
+            // close leaves an active primary on the adapter and blocks recovery.
+            await storeRoute.close({code:1011, reason:'server closed the socket'});
+            await serverRoute.close();
+            const message = 'PageStore disconnected (1011)';
+            assert.deepEqual(await dropped.evaluate(() => window.pendingCalls), [message, message]);
+            if (retained) {
+                await dropped.waitForFunction(() => window.gramlot._pageStore.ready &&
+                    !window.gramlot._pageStore.reconnecting && window.gramlot.data.getItem('view.order.quantity') === '2');
+                assert.equal(await dropped.evaluate(() => window.gramlot.pageId), originalId);
+                assert.equal(await dropped.evaluate(() => window.gramlot.rpc.call('data', 'echo', {value:'after'})), 'after');
+            } else {
+                const failure = await dropped.evaluate(async () => {
+                    let later;
+                    try { await window.gramlot.rpc.call('data', 'echo', {value:'after'}); } catch (error) { later = error.message; }
+                    return {later, error:window.gramlot._pageStore.error?.message};
+                });
+                assert.deepEqual(failure, {later:message, error:message});
+            }
+            assert.deepEqual(await dropped.evaluate(() => {
                 const store = window.gramlot._pageStore;
-                return {outcomes, later, closed: store.closed, error: store.error?.message, pending: store.calls.size};
-            });
-            assert.deepEqual(disconnect, {outcomes: ['PageStore disconnected (1011)', 'PageStore disconnected (1011)'],
-                later: 'PageStore disconnected (1011)', closed: true, error: 'PageStore disconnected (1011)', pending: 0});
+                return {closed:store.closed, pending:store.calls.size};
+            }), {closed:!retained, pending:0});
             assert.deepEqual(droppedErrors, []);
             await dropped.close();
             console.log(`${engine}: server socket close rejects the pending calls with a clear error and no uncaught error`);

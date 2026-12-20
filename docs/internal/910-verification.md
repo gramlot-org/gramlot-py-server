@@ -16,6 +16,10 @@ also passed separately in local and subprocess modes against both the
 released core and candidate 4011ba87. They check the shared snapshot
 while one tab is disconnected and after reconnect. The XL cache
 database test requires a separately prepared local database.
+Chromium also verified the two ends of the intercepted WebSocket
+disconnect, rejection of both pending calls, recovery of the original
+Kajenn page, and permanent Uvicorn closure. The SQLite customer check
+passed with the same core.
 Asqueel 0.10.13 uses the native projection names `_at_state_name`
 and `_at_state_at_country_name`. The collision and hidden-column
 checks exercise those names without adapter translation.

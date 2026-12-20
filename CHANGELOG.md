@@ -7,6 +7,8 @@ in `.github/release-notes/`.
 
 ## [Unreleased]
 
+## [0.6.3] — 2026-12-20
+
 ### Added
 
 - Pause a Kajenn or Kajenn SPA mount with `await application.soft_pause()`

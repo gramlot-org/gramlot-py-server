@@ -821,3 +821,16 @@ tables, relation projection, exact lookup and the four text operators. The
 grid matched independent SQL for the supported sizes through 100,000 rows.
 The writable PostgreSQL cache trial requires a separately prepared database.
 No public deployment was tested.
+
+<a id="gp-910-125"></a>
+
+## 125 · PostgreSQL extra and Asqueel (#67, 2026-12-22)
+
+Block ID: **GP-910-125**.
+
+The PostgreSQL extra requests `asqueel[postgresql]` without an upper bound.
+The previous bound excluded the release used by the Kajenn database handlers.
+Qualify the wheel in a clean environment with both `postgresql` and
+`kajenn-asqueel`, run `python -m pip check`, then exercise the Asqueel page
+metadata query against a temporary PostgreSQL database. Record writes require
+the corresponding Kajenn DB release independently of this dependency change.

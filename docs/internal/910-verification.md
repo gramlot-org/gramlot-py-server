@@ -10,6 +10,25 @@ Derived from a guide of the archived gramlot-uvicorn repository.
 
 ## 005 · Automated checks
 
+For a local pilot, include `DocumentStorePageMixin` from
+`gramlot_py_server.document_store` on the page. Set `document_folder` to
+the declared folder name and `document_store` to `DocumentStore(workspace, root)`
+using a host-owned filesystem workspace and authorized root. The host enables
+`remote_edit` explicitly. The grid calls `getFileSystemSelection` for top-level
+columns. `getSiteDocument` returns the record, revision and write permission.
+`saveSiteDocument` uses a null revision only for creation. `deleteFileRows`
+requires one relative XML filename and its revision.
+
+2026-12-22. Local XML document store qualification uses the optional
+`document-store` extra for the GenRoBag type catalog. A host selects a
+workspace root and enables editing explicitly. In a disposable directory
+exercise creation without replacement, revision checks on save and delete,
+read-only access, path restrictions, and selection after a row changes order.
+The original GenroPy `formdocumentstore.py` files are test inputs, never
+write targets. Compare name, description and date after saving with GenroPy.
+For `tyrion.xml` compare against the legacy writer's output: its multiline
+date becomes a list on reread. Browser editing of this field is a separate check.
+
 2026-12-20. The development adapter passed 404 tests against the
 released core with three optional skips. The two Chromium SPA cases
 also passed separately in local and subprocess modes against both the

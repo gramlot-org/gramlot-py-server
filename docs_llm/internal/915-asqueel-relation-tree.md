@@ -55,8 +55,10 @@ The adapter temporarily removes a leading `!!` and optional `[language]` tag
 from display captions; original metadata remains until localization is designed.
 Full PoC parity and owner acceptance remain pending; no release or deployment.
 
-<a id="gp-915-015-grid"></a>
-### Table-backed Grid
+<a id="gp-915-015"></a>
+## 015 · Table-backed Grid
+
+Block ID: **GP-915-015**.
 
 On a page with `AsqueelRelations`, `frameGrid(table=..., configurable=True)`
 calls `fieldsTree` to compose the existing `relation_tree` helper. Declare the

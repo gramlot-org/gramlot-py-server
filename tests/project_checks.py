@@ -20,7 +20,7 @@ def check_document(text, policy, prefix=""):
     nonce = re.search(r'nonce="([^"]+)"', text).group(1)
     assert "<title>Hello</title>" in text
     assert policy == SENT_CSP.replace("{nonce}", nonce)
-    assert f'{{"url":"{prefix}/index.js","group":null}}' in text
+    assert f'{{"url":"{prefix}/index.js?v=9d7a6fe8cf8b31bd","group":null}}' in text
 
 
 def check_main(tags):

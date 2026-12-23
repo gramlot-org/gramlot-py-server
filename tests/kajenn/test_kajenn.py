@@ -222,7 +222,7 @@ async def test_mount_companions_and_content_security_policy(tmp_path):
         assert resources["css"] == [
             *standard_css("/page"), "/page/themes/theme.css", "local.css", "/page/index.css"
         ]
-        assert resources["js"] == [{"url": "/page/index.js", "group": None}]
+        assert resources["js"] == [{"url": "/page/index.js?v=2baf5d2a9360d106", "group": None}]
         for url, media_type in (("/themes/theme.css", "text/css"),
                                 ("/index.css", "text/css"),
                                 ("/index.js", "text/javascript")):
@@ -254,7 +254,7 @@ async def test_page_module_is_served_for_its_logic(tmp_path):
     (pages / "foo.js").write_text(PAGE_MODULE)
     async with client_for(site(pages)) as client:
         argument = json.loads(BOOTSTRAP.search((await client.get("/foo")).text).group(3))
-        assert argument["resources"]["js"] == [{"url": "/page/foo.js", "group": None}]
+        assert argument["resources"]["js"] == [{"url": "/page/foo.js?v=321c65323877c09d", "group": None}]
         response = await client.get("/foo.js")
         assert response.status_code == 200
         assert response.headers["content-type"] == "text/javascript; charset=utf-8"
@@ -455,7 +455,7 @@ async def test_folder_page_companions_preserve_index_segments(tmp_path, mount, f
             document = await client.get(prefix + path)
             assert document.status_code == 200, path
             resources = json.loads(BOOTSTRAP.search(document.text).group(3))["resources"]
-            assert resources["js"] == [{"url": f"{prefix}/{folder}/{name}.js", "group": None}]
+            assert resources["js"] == [{"url": f"{prefix}/{folder}/{name}.js?v=2baf5d2a9360d106", "group": None}]
             assert f"{prefix}/{folder}/{name}.css" in resources["css"]
         for suffix, media_type, body in (("js", "text/javascript", "export class Logic {}"),
                                          ("css", "text/css", "h1 { color: red; }")):

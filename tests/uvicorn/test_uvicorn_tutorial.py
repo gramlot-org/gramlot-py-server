@@ -46,7 +46,7 @@ async def test_tutorial_page_with_page_module_and_stylesheet_under_the_strict_pr
         assert document.headers["content-security-policy"] == SENT_CSP.replace("{nonce}", nonce)
         css = json.dumps([*standard_css(""), "/greeting.css"], separators=(",", ":"))
         assert f'"css":{css}' in document.text
-        assert '{"url":"/greeting.js","group":null}' in document.text
+        assert '{"url":"/greeting.js?v=348b0943ef727ff7","group":null}' in document.text
         assert (await client.get("/greeting.css")).headers["content-type"] == "text/css; charset=utf-8"
         companion = await client.get("/greeting.js")
         assert companion.headers["content-type"] == "text/javascript; charset=utf-8"

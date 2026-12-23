@@ -860,8 +860,10 @@ metadata query against a temporary PostgreSQL database. Record writes require
 the corresponding Kajenn DB release independently of this dependency change.
 
 
-<a id="gp-910-configurator-order"></a>
-### Grid configurators · 2026-12-23
+<a id="gp-910-130"></a>
+## 130 · Grid configurators · 2026-12-23
+
+Block ID: **GP-910-130**.
 
 The detail query checks sort fields against the authorized projection and
 directions against ASC and DESC before applying pagination. The group report

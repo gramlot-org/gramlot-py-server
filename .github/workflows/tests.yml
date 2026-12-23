@@ -68,7 +68,7 @@ jobs:
         run: python -m pip install --upgrade gramlot -e ".[${{ matrix.extras || matrix.framework }},test]" coverage
       - name: Install the native Kajenn database handlers
         if: matrix.framework == 'kajenn'
-        run: python -m pip install "kajenn-db[asqueel,sqlalchemy,django]"
+        run: python -m pip install "kajenn-db[asqueel,sqlalchemy,django]" "asqueel[migration]"
       - name: Install the source dependencies at the requested refs
         run: python scripts/prepare_source_dependencies.py
       - name: Show the core version
@@ -91,6 +91,15 @@ jobs:
   repository:
     # Required: the tests that span the repository, such as the README blocks.
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      GRAMLOT_TEST_POSTGRES_DSN: postgresql://postgres:postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -101,7 +110,7 @@ jobs:
           node-version: "22"
       - run: python -m pip install --upgrade gramlot -e ".[test,uvicorn,django,flask,fastapi,kajenn]"
       - name: Install database backends for repository-wide contracts
-        run: python -m pip install "kajenn-db[asqueel,sqlalchemy,django]"
+        run: python -m pip install "kajenn-db[asqueel,sqlalchemy,django]" "asqueel[migration,postgresql]"
       - name: Install the source dependencies at the requested refs
         run: python scripts/prepare_source_dependencies.py
       - run: python -m pytest -q tests/test_*.py
@@ -194,7 +203,7 @@ jobs:
       - name: Install the core in editable mode and every adapter
         run: python -m pip install -e ../gramlot -e ".[uvicorn,django,flask,fastapi,kajenn,test]"
       - name: Install database backends for the complete source suite
-        run: python -m pip install "kajenn-db[asqueel,sqlalchemy,django]"
+        run: python -m pip install "kajenn-db[asqueel,sqlalchemy,django]" "asqueel[migration]"
       - name: Install the source dependencies at the requested refs
         run: python scripts/prepare_source_dependencies.py
       - name: Test

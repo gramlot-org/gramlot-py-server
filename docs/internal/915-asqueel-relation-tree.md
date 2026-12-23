@@ -87,3 +87,37 @@ are available. As a temporary presentation filter, the adapter removes a leading
 `!!` and its optional `[language]` tag from captions; original metadata remains.
 Localization design remains open.
 Full PoC parity and owner acceptance remain pending; no release or deployment.
+
+<a id="gp-915-015-grid"></a>
+### Table-backed Grid
+
+On a page with `AsqueelRelations`, `frameGrid(table=..., configurable=True)`
+calls `fieldsTree` to compose the existing `relation_tree` helper. Declare the
+table in `relation_roots` and supply `TreeStoreLogic`. The tree owns its
+resolver and favorites. A drop carries `fieldpath` to the selection store.
+The store checks the model path, resolves a to-one relation to its key
+and caption, and requests the related value on the cached selection.
+A display alias is not a trusted model path. The adapter compares full model paths
+with the compiled projection. An uncached field extends the original
+projection and triggers one replacement fetch under the page-owned key.
+Keep previous columns in that projection, including hidden ones. Aliases
+of projected paths, reordering and restoration use the cache. Include a
+single primary key for stable row labels. Sorting uses cached values,
+including materialized formulas. The invoice pilot refreshes grouped data
+and open branches when the projection changes. No secondary model read
+runs while scrolling. Rejections are reported to the requesting page.
+
+With the Python Asqueel adapter, expand a to-many relation and drop a
+field from it on the primary Grid. Pick one operation per to-many edge,
+starting with the innermost. The header shows the operation and path,
+for example `sum(rows.vat)`. Count counts non-null values. Count distinct
+counts different non-null values. Text also supports Join with an editable
+separator on the outermost edge. Cancel any step to keep the current view.
+
+The store validates every relation and operation against the model.
+The separator is bound as a SQL parameter. Each combination of field,
+operations and applicable separator gets a stable projection alias.
+Asqueel 0.12.0 requires Join in a standalone projection, so only scalar
+operations may appear inside another aggregate.
+
+Do not copy tree metadata into a saved Grid structure.

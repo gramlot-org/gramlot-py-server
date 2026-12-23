@@ -50,6 +50,15 @@ class AsqueelRelations:
     relation_roots = ()
     relation_database = None
 
+    def fieldsTree(self, parent, *, datapath, table, tree_attributes):
+        """Mount the existing relation explorer for a table-backed frameGrid."""
+        if table not in self.relation_roots:
+            raise ValueError('Relation root is not exposed')
+        pane = relation_tree(parent, datapath=datapath, table=table, tree_attributes=tree_attributes,
+                             display='flex', flex_direction='column', flex=1, min_height=0)
+        pane.dataController(func='gridFields.pick', selected='^.selection')
+        return pane
+
     @endpoint
     def relation_tree(self, table, path='', label=None, attributes=None):
         if not isinstance(self.relation_roots, tuple):
@@ -68,6 +77,7 @@ class AsqueelRelations:
         visited = {table}
         captions = []
         relation_steps = []
+        many = []
         group_steps = []
         for step in steps:
             if not step.startswith('@'):
@@ -80,6 +90,8 @@ class AsqueelRelations:
                 raise ValueError('Invalid relation path')
             group_steps = []
             relation_steps.append(step)
+            if node.attr['joiner']['mode'] == 'M':
+                many.append(step[1:])
             destination = _relation_table(node)
             current_table = model.table(destination)
             captions.append(_display_caption(current_table.name_long))
@@ -118,6 +130,9 @@ class AsqueelRelations:
                               column_kind=_COLUMN_KINDS[column.tag], root_table_caption=_display_caption(root_table.name_long),
                               badge=column.dtype)
             result.set_item(column.name, None, _attributes=attributes)
+        if many:
+            for item in result.get_nodes():
+                item.attr['many_path'] = '.'.join(many)
         groups = _group_names(current_table)
         grouped = Bag()
         for node in sorted(result.get_nodes(), key=lambda item: (item.attr.get('group') or '').split('.')):
@@ -149,7 +164,7 @@ def relation_tree(parent, *, datapath, table, tree_attributes=None, **attributes
                                        **(tree_attributes or {}), 'internalNames': '^.internalNames',
                                        'favorites': '^.favorites', 'favoritesLabel': 'Favorites'}, **attributes)
     pane.dataSetter('.internalNames', False)
-    label = pane.html_label()
+    label = pane.html_label(display='flex', align_items='center', gap='5px', padding='3px 4px', font_size='11px', font_weight=400)
     label.input(type='checkbox', value='^.internalNames')
     label.span('Internal names')
     pane.value.move(len(pane.value.get_nodes()) - 1, 0)

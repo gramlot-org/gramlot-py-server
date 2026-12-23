@@ -1,0 +1,223 @@
+# Copyright 2026 Softwell S.r.l. - SPDX-License-Identifier: Apache-2.0
+"""Server-side report for an authorized Asqueel projection."""
+from uuid import uuid4
+from decimal import Decimal
+from genro_bag import Bag
+from .grouped_view import _GroupedSelection
+
+_DATE_PARTS = frozenset("YYYY YY MM Q TMMonth TMMon DD TMDay TMDy D ID W WW IW".split())
+_TIME_PARTS = frozenset("HH HH12 HH24 MI".split())
+
+
+def _date_pattern(item, dtype):
+    parts = item.get('pattern', '').split('-')
+    allowed = _DATE_PARTS if dtype == 'D' else _DATE_PARTS | _TIME_PARTS
+    if not 1 <= len(parts) <= 8 or not set(parts) <= allowed:
+        raise ValueError('Invalid date format')
+    return '-'.join(parts)
+
+
+
+
+def _structure(columns):
+    cells = Bag()
+    for field, name, dtype, width, options in columns:
+        cells.set_item(field, None, tag='cell', field=field, name=name, dtype=dtype,
+                       width=width, **options)
+    return Bag(dict(view_0=Bag(dict(rows_0=cells)), info=Bag(dict(columnsets=Bag()))))
+
+
+class _Report(_GroupedSelection):
+    def __init__(self, columns):
+        super().__init__(f for f, _, _ in columns)
+        self.types = {f: t for f, _, t in columns}
+        self.plan = []
+        self.branches = {}
+        self._previous_groups = {}
+
+    def validate(self, plan):
+        if not 1 <= len(plan) <= 16:
+            raise ValueError('Choose between one and sixteen fields')
+        dimensions = set()
+        for item in plan:
+            field, mode = item['field'], item['mode']
+            dtype = self.types[field]
+            allowed = {'break', 'join', 'distinct'}
+            if dtype in ('I', 'L', 'N', 'R'):
+                allowed.update(('sum', 'avg', 'min', 'max'))
+            if dtype in ('D', 'DH', 'DHZ'):
+                allowed.update(('year', 'month', 'day', 'date'))
+            if mode not in allowed or not item['caption'].strip() or len(item['caption']) > 80:
+                raise ValueError('Invalid field or operation')
+            if mode in ('break', 'join', 'year', 'month', 'day', 'date'):
+                key = (field, 'break' if mode == 'join' else mode)
+                if mode == 'date':
+                    key = (field, _date_pattern(item, dtype))
+                if key in dimensions or (not dimensions and (mode == 'join' or item.get('noBreak'))):
+                    raise ValueError('A level must be unique and have a parent before joining')
+                dimensions.add(key)
+            for k in ('minimum', 'maximum'):
+                if item.get(k) not in ('', None) and not Decimal(str(item[k])).is_finite():
+                    raise ValueError('Invalid threshold')
+        if not dimensions:
+            raise ValueError('Keep at least one grouping level')
+
+    def _reload_projection(self, cached, adapter, tree, where, params, offset=0):
+        """Recompute aggregates and open branches, retaining identities by grouping tuple."""
+        paths = {token: path for path, (token, _) in self.paths.items()}
+        previous = {values: (token, paths.get(token)) for token, values in self.branches.items()}
+        loaded = sorted(self.loaded, key=lambda path: path.count('/'))
+        self._previous_groups = previous
+        try:
+            _, rows, meta = self.render(cached, adapter, self.plan, tree, where, params, offset=offset)
+            for path in loaded:
+                if path not in self.paths:
+                    continue
+                _, children, labels = self.render(cached, adapter, self.plan, True, where, params, parent_path=path)
+                for label in labels:
+                    meta.set_item(label.label, label.value.deepcopy())
+                if not len(children):
+                    meta[path].set_item('hasChildren', False)
+                for child in children:
+                    rows.set_item(child.label, None, _attributes=child.attr)
+            return rows, meta
+        finally:
+            self._previous_groups = {}
+
+    def render(self, cached, adapter, plan, tree, where=None, params=None, *, offset=0, parent_path=None):
+        self.validate(plan)
+        available = {m['name'] for m in cached.metadata if m['kind'] != 'technical'}
+        if not set(self.fields) <= available:
+            raise ValueError('Missing projected field')
+        levels, measures, having = [], [], []
+        bindings = dict(params or {})
+        for i, item in enumerate(plan):
+            mode, field = item['mode'], '$' + item['field']
+            if mode in ('sum', 'avg', 'min', 'max', 'distinct'):
+                expr = f'COUNT(DISTINCT {field})' if mode == 'distinct' else f'{mode.upper()}({field})'
+                measures.append((expr, item))
+                if item.get('nonzero'):
+                    having.append(expr + ' <> 0')
+                for k, op in [('minimum', '>='), ('maximum', '<=')]:
+                    if item.get(k) not in (None, ''):
+                        name = f'bound_{i}_{k}'
+                        bindings[name] = Decimal(str(item[k]))
+                        having.append(f'{expr} {op} :{name}')
+                continue
+            if mode in ('year', 'month', 'day'):
+                field = adapter.extract_part(mode.upper(), field)
+            if mode == 'date':
+                pattern = _date_pattern(item, self.types[item['field']])
+                field = f"TO_CHAR({field}, '{pattern}')"
+            if mode != 'join' and not (mode == 'date' and item.get('noBreak')):
+                levels.append([])
+            levels[-1].append((field, item))
+
+        dims = [pair for level in levels for pair in level]
+        columns = [('path', 'Gruppo', 'T', '62%', dict(hierarchical='/'))] if tree else [
+            (f'd{i}', item['caption'], 'T', '145px', {'white_space':'normal'}) for i, (_, item) in enumerate(dims)]
+
+        columns.extend((f'm{i}', item['caption'], 'L' if item['mode'] == 'distinct' else 'N',
+                        '114px', {} if item['mode'] == 'distinct' else {'format': '#,##0.00'})
+                       for i, (_, item) in enumerate(measures))
+        columns.append(('nrows', 'Cnt', 'L', '72px', {'format':'#,##0'}))
+        rows, meta, branches, paths = Bag(), Bag(), {}, {}
+        serial = uuid4().hex[:12]
+        depth = 0 if tree else len(levels) - 1
+        if parent_path is not None:
+            if not tree or parent_path not in self.paths or plan != self.plan:
+                raise ValueError('Group expired')
+            token, parent_depth = self.paths[parent_path]
+            depth = parent_depth + 1
+            if depth >= len(levels) or parent_path in self.loaded:
+                raise ValueError('Branch already complete')
+            clause, values = self.branch_filter([token])
+            bindings.update(values)
+            where = f'({where}) AND ({clause})' if where else clause
+        length = sum(map(len, levels[:depth + 1]))
+        level = levels[depth]
+        exprs = [pair[0] for pair in dims[:length]]
+        projection = [f'{e} AS d{i}' for i, e in enumerate(exprs)] + ['COUNT(*) AS nrows']
+        projection.extend(f'{e} AS m{i}' for i, (e, _) in enumerate(measures))
+        ordered = []
+        for prefix, pairs in [('d', dims[:length]), ('m', measures)]:
+            for index, (_, item) in enumerate(pairs):
+                priority = item.get('sort', 0)
+                if type(priority) is not int:
+                    raise ValueError('Invalid sort priority')
+                if priority:
+                    direction = 'DESC' if priority < 0 else 'ASC'
+                    ordered.append((abs(priority), f'{prefix}{index} {direction}'))
+        order = [alias for _, alias in sorted(ordered)]
+        query = cached.query(columns=', '.join(projection), group_by=', '.join(exprs),
+                             order_by=', '.join(order + exprs), where=where, sqlparams=bindings,
+                             having=' AND '.join(having) or None)
+        result = query.fetch(row_factory=dict)
+        if parent_path is None:
+            self.total = len(result)
+            self._flat = None
+        if not tree:
+            self._flat = (result, serial, exprs, dims, self._previous_groups)
+            self.plan, self.branches, self.paths, self.loaded = plan, {}, {}, set()
+            return _structure(columns), self._flat_rows(offset, 200), meta
+        for row in result:
+            values = tuple(row[f'd{i}'] for i in range(length))
+            token = f'g{serial}_{len(branches)}'
+            def display(j):
+                return str(values[j]) if values[j] is not None else (dims[j][1].get('empty') or '—')
+            parent = values[:-len(level)]
+            part = f'p{serial}_{len(paths)}'
+            path = parent_path + '/' + part if parent_path else part
+            token, path = self._previous_groups.get(tuple(zip(exprs, values)), (token, path))
+            paths[path] = (token, depth)
+            row['path'] = path
+            title = ' · '.join(display(j) for j in range(len(parent), length))
+            meta.set_item(path, Bag(dict(caption=title, hasChildren=depth < len(levels)-1, background='color-mix(in srgb, #f8de52 14%, var(--gramlot-surface, Canvas))' if depth==0 else None,
+                                         color='var(--gramlot-success, #31753b)' if 0 < depth < len(levels)-1 else None)))
+            if depth < len(levels)-1:
+                for i, (_, item) in enumerate(measures):
+                    if not item.get('totalize', True):
+                        row.pop(f'm{i}')
+            branches[token] = tuple(zip(exprs, values))
+            rows.set_item(token, None, _attributes=row)
+        if parent_path is None:
+            self.plan, self.branches = plan, branches
+            self.paths, self.loaded = paths, set()
+        else:
+            self.paths.update(paths)
+            self.branches.update(branches)
+            self.loaded.add(parent_path)
+        return _structure(columns), rows, meta
+
+    def _flat_rows(self, start, count):
+        """One aggregate per plan. Only send the visible rows to the Grid."""
+        result, serial, exprs, dims, previous = self._flat
+        rows = Bag()
+        for index, source in enumerate(result[start:start + count], start):
+            token = f'g{serial}_{index}'
+            row = dict(source)
+            values = tuple(row[f'd{j}'] for j in range(len(exprs)))
+            token, _ = previous.get(tuple(zip(exprs, values)), (token, None))
+            self.branches[token] = tuple(zip(exprs, values))
+            for j, value in enumerate(values):
+                row[f'd{j}'] = str(value) if value is not None else (dims[j][1].get('empty') or '—')
+            rows.set_item(token, None, _attributes=row)
+        return rows
+
+    def branch_filter(self, selected):
+        if not isinstance(selected, list) or len(selected) > 200:
+            raise ValueError('Select up to 200 groups')
+        params, clauses = {}, []
+        for i, label in enumerate(selected):
+            if label not in self.branches:
+                raise ValueError('Group expired')
+            terms = []
+            for j, (expr, value) in enumerate(self.branches[label]):
+                if value is None:
+                    terms.append(f'{expr} IS NULL')
+                else:
+                    name = f'v{i}_{j}'
+                    terms.append(f'{expr} = :{name}')
+                    params[name] = value
+            clauses.append('(' + ' AND '.join(terms) + ')')
+        return ' OR '.join(clauses) or None, params

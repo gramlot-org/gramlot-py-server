@@ -10,6 +10,30 @@ Derived from a guide of the archived gramlot-uvicorn repository.
 
 ## 005 · Automated checks
 
+2026-12-23. Group panel experiment (internal, no public API yet).
+The grid toolbar controls the left region without a drawer handle. The
+group window uses the primary grid's authorized fields, an opaque label
+per group and a server-held tuple of typed values. The host must scope
+the cache and selection to the current page and advance its revision
+when search, filters or cache identity change. Closing clears only the
+group selection. Never accept SQL, table names or cache IDs from the UI.
+
+Agreed Asqueel target: cached.metadata, cached.query with group_by,
+having, sqlparams, order_by, limit and offset. Query count precedes
+pagination. Grouping follows the active search. The adapter tests use
+SQLite for projected SQL and a test double for the query interface.
+The released Asqueel 0.11.1 lacks that interface. Two additional local
+checks with the Asqueel 0.12 development source and its SQLite invoice
+fixture passed. The Python compiler preserved search and sort, typed
+NULL keys and multi-group selection. A PageStore topic test checked
+selection and reset. A separate PostgreSQL pilot with 410,429 synthetic invoice lines verified
+the four levels month, suburb, product and state in Chromium and WebKit.
+The server retains each branch's ordered expressions and typed values,
+including TO_CHAR with allowlisted date tokens or EXTRACT. Both child
+and detail queries reuse this predicate and the active search. No invoice
+ID list crosses the wire. The local pilot limits a sibling query to 5,000
+groups and pages flat results by 250. Released-package verification remains pending.
+
 For a local pilot, include `DocumentStorePageMixin` from
 `gramlot_py_server.document_store` on the page. Set `document_folder` to
 the declared folder name and `document_store` to `DocumentStore(workspace, root)`
@@ -834,3 +858,15 @@ Qualify the wheel in a clean environment with both `postgresql` and
 `kajenn-asqueel`, run `python -m pip check`, then exercise the Asqueel page
 metadata query against a temporary PostgreSQL database. Record writes require
 the corresponding Kajenn DB release independently of this dependency change.
+
+
+<a id="gp-910-configurator-order"></a>
+### Grid configurators · 2026-12-23
+
+The detail query checks sort fields against the authorized projection and
+directions against ASC and DESC before applying pagination. The group report
+orders by generated projection aliases at the active level, then grouping
+expressions. Sixteen grouped selection checks passed locally, including sorting
+before pagination and rejection of undeclared sort fields and directions.
+The PostgreSQL invoice pilot uses separate structures for detail and groups.
+Named layouts are browser data in that pilot.

@@ -6,6 +6,13 @@ Derived from a guide of the archived gramlot-uvicorn repository.
 
 [Paired view](../../docs_llm/internal/910-verification.md).
 
+The virtual selection trial binds detail rows and group branches to the
+same cached selection. Totals use a bounded arithmetic tree, numeric aliases
+from the current projection, bound literals and the active branch filter.
+Run `tests/test_selection_totals.py` with `tests/test_grouped_view.py`.
+The invoice trial uses a declared report plan. Interactive regrouping
+and cross-server parity are separate qualification work.
+
 <a id="gp-910-005"></a>
 
 ## 005 · Automated checks

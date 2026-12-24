@@ -221,3 +221,62 @@ class _Report(_GroupedSelection):
                     params[name] = value
             clauses.append('(' + ' AND '.join(terms) + ')')
         return ' OR '.join(clauses) or None, params
+
+
+class _BranchSelection:
+    """Bind a declared hierarchical report and its detail to a single selection."""
+
+    def main(self, root):
+        super().main(root)
+        self._selected = []
+        self._report = _Report(self._report_fields)
+        with self.provider.cached_database.open() as db:
+            cache = self._cached_selection(db, self._report_limit)
+            structure, rows, meta = self._report.render(cache, db.adapter, self._report_plan, True)
+        self.data.set_item('selection_group_structure', structure)
+        self.data.set_item('selection_group_metadata', meta)
+        self.data.set_item('selection_groups', rows)
+        root.dataController(func='selection_branch', subscribe_selection_branch=True)
+        root.dataController(func='selection_viewport', subscribe_selection_viewport=True)
+        self.order = ''
+        self.details()
+
+    def details(self, start=0, count=200, reset=True):
+        where, params = self._report.branch_filter(self._selected)
+        with self.provider.cached_database.open() as db:
+            frame = self._detail_window(db, self._report_limit, start, count, where, params, self.order, reset)
+        self.data.set_item('selection_detail', frame)
+
+    def selection_viewport(self, node, start=0, count=200, order=None, _subscription_metadata=None):
+        if type(start) is not int or type(count) is not int or start < 0 or not 1 <= count <= 1000:
+            return
+        previous = self.order
+        if order is not None:
+            self.order = order
+        try:
+            self.details(start, count, order is not None)
+        except Exception:
+            self.order = previous
+            raise
+
+    def selection_branch(self, node, path=None, keys=None, _subscription_metadata=None):
+        report = self._report
+        if path is not None:
+            if path not in report.paths or path in report.loaded:
+                return
+            with self.provider.cached_database.open() as db:
+                cached = self._cached_selection(db, self._report_limit)
+                _, children, labels = report.render(cached, db.adapter, report.plan, True, parent_path=path)
+            meta = self.data['selection_group_metadata'].deepcopy()
+            rows = self.data['selection_groups'].deepcopy()
+            for item in labels:
+                meta.set_item(item.label, item.value.deepcopy())
+            if not len(children):
+                meta[path].set_item('hasChildren', False)
+            for item in children:
+                rows.set_item(item.label, None, _attributes=item.attr)
+            self.data.set_item('selection_group_metadata', meta)
+            self.data.set_item('selection_groups', rows)
+        elif isinstance(keys, list) and keys != self._selected and all(k in report.branches for k in keys):
+            self._selected = keys
+            self.details()

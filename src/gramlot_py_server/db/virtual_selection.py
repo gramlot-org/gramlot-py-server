@@ -159,6 +159,29 @@ class VirtualSelectionStore(PageStore):
         self._columnsets = []
         self._publish_structure()
         root.dataController(func='selection_column', subscribe_selection_column=True)
+        self._total_context = None
+        root.dataController(func='selection_totals', subscribe_selection_totals=True)
+
+    def selection_totals(self, node, request, revision, plan, _subscription_metadata=None):
+        from .selection_totals import totals_projection
+        response = dict(request=request)
+        try:
+            if self._total_context is None or revision != self._revision:
+                raise ValueError('Selection changed')
+            fields, where, params = self._total_context
+            columns, literals = totals_projection(plan, fields)
+            if literals.keys() & params.keys():
+                raise ValueError('Conflicting parameters')
+            with self.provider.cached_database.open() as db:
+                cached = db.table(self.table).cached(self._owner + ':rows')
+                query = cached.query(columns=columns, where=where, sqlparams={**params, **literals})
+                record = query.fetch(row_factory=dict)[0]
+                response['values'] = [record['grid_sum_'+str(i)] for i in range(len(record))]
+        except Exception:
+            logging.getLogger(__name__).exception('Selection totals failed')
+            response['error'] = 'Cannot compute totals on this selection.'
+        self.publish('selection_totals_result', response, page_id=_subscription_metadata['pageId'])
+
 
     def _publish_structure(self):
         cells = Bag()
@@ -424,7 +447,11 @@ class VirtualSelectionStore(PageStore):
             # Grid selection follows Bag labels. A position is not a record key.
             label = 'k' + str(record[key]).encode().hex() if key else f'r{index}'
             rows.set_item(label, None, _attributes=record)
-        return Bag(dict(rows=rows, window=dict(start=start, total=self._detail_total,
+        if self._column_specs:
+            aliases = {k: self._cached_field(k) for k in (*self.fields, *extra)
+                       if self._column_types.get(k) in ('N', 'R', 'L', 'I', 'F')}
+            self._total_context = (aliases, where, dict(params or {}))
+        return Bag(dict(rows=rows, window=dict(start=start, total=self._detail_total, sum_columns=bool(self._column_specs),
                         revision=self._revision, sortedBy=criteria)))
 
     def _filter_resident(self, seed, criteria):

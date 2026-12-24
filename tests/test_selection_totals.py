@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from gramlot_py_server.db.group_report import _BranchSelection
+from gramlot_py_server.db.group_report import _GroupControls
 from gramlot_py_server.db.selection_totals import totals_projection
 
 
@@ -27,7 +27,7 @@ def test_totals_reject_invalid_nodes(tree):
 def test_branch_selection_uses_known_keys_and_clears_detail_filter():
     calls = []
     store = SimpleNamespace(_selected=[], _report=SimpleNamespace(branches={'known': ('state', None)}))
-    store.details = lambda: calls.append(store._selected)
+    store._refresh_detail = lambda: calls.append(store._selected)
     for keys in (['unknown'], ['known'], ['known'], []):
-        _BranchSelection.selection_branch(store, None, keys=keys)
+        _GroupControls.selection_branch(store, None, keys=keys)
     assert calls == [['known'], []]

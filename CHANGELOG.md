@@ -7,6 +7,20 @@ in `.github/release-notes/`.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-24
+
+### Added
+
+- Resolve field metadata, project related fields and compute selection totals with the Asqueel adapter.
+- Load, save and delete XML documents with filesystem-backed Forms.
+- Use AsqueelPage.writeRecordCluster for authorized updates across related records.
+  Set recordClusterOptions on the page to control conflict handling and validation
+  by package and table. The caller owns commit and rollback.
+
+### Changed
+
+- Allow current Asqueel releases in the PostgreSQL extra.
+
 ## [0.6.3] — 2026-12-20
 
 ### Added

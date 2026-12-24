@@ -1,5 +1,6 @@
 # Copyright 2026 Softwell S.r.l. - SPDX-License-Identifier: Apache-2.0
 """Server-side report for an authorized Asqueel projection."""
+import json
 from uuid import uuid4
 from decimal import Decimal
 from genro_bag import Bag
@@ -36,11 +37,13 @@ class _Report(_GroupedSelection):
         self._previous_groups = {}
 
     def validate(self, plan):
-        if not 1 <= len(plan) <= 16:
+        if not isinstance(plan, list) or not 1 <= len(plan) <= 16:
             raise ValueError('Choose between one and sixteen fields')
         dimensions = set()
         for item in plan:
             field, mode = item['field'], item['mode']
+            if field not in self.types:
+                raise ValueError('This column is outside the current selection.')
             dtype = self.types[field]
             allowed = {'break', 'join', 'distinct'}
             if dtype in ('I', 'L', 'N', 'R'):
@@ -56,6 +59,9 @@ class _Report(_GroupedSelection):
                 if key in dimensions or (not dimensions and (mode == 'join' or item.get('noBreak'))):
                     raise ValueError('A level must be unique and have a parent before joining')
                 dimensions.add(key)
+            if item.get('minimum') not in ('', None) and item.get('maximum') not in ('', None):
+                if Decimal(str(item['minimum'])) > Decimal(str(item['maximum'])):
+                    raise ValueError('Minimum exceeds maximum')
             for k in ('minimum', 'maximum'):
                 if item.get(k) not in ('', None) and not Decimal(str(item[k])).is_finite():
                     raise ValueError('Invalid threshold')
@@ -114,7 +120,7 @@ class _Report(_GroupedSelection):
             levels[-1].append((field, item))
 
         dims = [pair for level in levels for pair in level]
-        columns = [('path', 'Gruppo', 'T', '62%', dict(hierarchical='/'))] if tree else [
+        columns = [('path', 'Group', 'T', '62%', dict(hierarchical='/'))] if tree else [
             (f'd{i}', item['caption'], 'T', '145px', {'white_space':'normal'}) for i, (_, item) in enumerate(dims)]
 
         columns.extend((f'm{i}', item['caption'], 'L' if item['mode'] == 'distinct' else 'N',
@@ -223,22 +229,106 @@ class _Report(_GroupedSelection):
         return ' OR '.join(clauses) or None, params
 
 
+class _GroupControls:
+    """Shared report controls for windowSelection and the configurable detail Grid."""
+
+    _report_fields = ()
+
+    def _configure_groups(self, plan, tree, counter):
+        with self.provider.cached_database.open() as db:
+            self._render_groups(db, plan, tree, counter)
+        self._refresh_detail()
+
+    def _render_groups(self, db, plan, tree, counter):
+        if type(tree) is not bool or type(counter) is not bool:
+            raise ValueError('Invalid view options')
+        cache = self._cached_selection(db, self._report_limit)
+        columns = {f: (f, n, t) for f, n, t in self._report_fields}
+        for m in cache.metadata:
+            if m['kind'] != 'technical' and m['name'] not in columns:
+                columns[m['name']] = (m['name'], m['name'], m['dtype'])
+        report = _Report(list(columns.values()))
+        structure, rows, meta = report.render(cache, db.adapter, plan, tree)
+        if not counter:
+            structure.pop_node('view_0.rows_0.nrows')
+        self._group_revision += 1
+        self._report = report
+        self._tree, self._counter = tree, counter
+        self._selected = []
+        # A tree must never be rendered with a virtual viewport.
+        self.data.set_item('selection_groups', Bag())
+        if tree:
+            self.data.set_item('selection_group_window', None)
+        self.data.set_item('selection_group_structure', structure)
+        if not tree:
+            self.data.set_item('selection_group_window', self._group_window(0))
+        self.data.set_item('selection_group_metadata', meta)
+        self.data.set_item('selection_groups', rows)
+        self.data.set_item('selection_group_state', Bag(dict(
+            tree=tree, counter=counter, plan=json.dumps(plan), revision=self._group_revision)))
+
+    def _group_window(self, start):
+        if not self._tree:
+            return Bag(dict(start=start, total=self._report.total, revision=self._group_revision, sortedBy=''))
+
+    def selection_branch(self, node, path=None, keys=None, plan=None, tree=None, counter=None,
+                         start=None, count=None, revision=None, _subscription_metadata=None):
+        report = self._report
+        if report is None:
+            return
+        if revision is not None and revision != self._group_revision:
+            return
+        if plan is not None:
+            try:
+                if not isinstance(plan, str) or len(plan) > 32768:
+                    raise ValueError('Invalid grouping request')
+                self._configure_groups(json.loads(plan), tree, counter)
+            except (KeyError, ValueError, TypeError, ArithmeticError, AttributeError) as exc:
+                reason = str(exc) if isinstance(exc, ValueError) else 'Invalid field or aggregation.'
+                self.publish('selection_column_error', dict(field='Grouped view', reason=reason),
+                             page_id=_subscription_metadata['pageId'])
+            return
+        if start is not None:
+            if self._tree or type(start) is not int or type(count) is not int or start < 0 or not 1 <= count <= 1000:
+                return
+            start = min(start, max(0, report.total-count))
+            self.data.set_item('selection_groups', report._flat_rows(start, count))
+            self.data.set_item('selection_group_window', self._group_window(start))
+            return
+        if path is not None:
+            if not self._tree or not isinstance(path, str) or path not in report.paths or path in report.loaded:
+                return
+            with self.provider.cached_database.open() as db:
+                cached = self._cached_selection(db, self._report_limit)
+                _, children, labels = report.render(cached, db.adapter, report.plan, True, parent_path=path)
+            meta = self.data['selection_group_metadata'].deepcopy()
+            rows = self.data['selection_groups'].deepcopy()
+            for item in labels:
+                meta.set_item(item.label, item.value.deepcopy())
+            if not len(children):
+                meta[path].set_item('hasChildren', False)
+            for item in children:
+                rows.set_item(item.label, None, _attributes=item.attr)
+            self.data.set_item('selection_group_metadata', meta)
+            self.data.set_item('selection_groups', rows)
+        elif isinstance(keys, list) and len(keys) <= 200 and keys != self._selected and all(isinstance(k, str) and k in report.branches for k in keys):
+            self._selected = keys
+            self._refresh_detail()
+
+
 class _BranchSelection:
     """Bind a declared hierarchical report and its detail to a single selection."""
 
     def main(self, root):
         super().main(root)
         self._selected = []
-        self._report = _Report(self._report_fields)
-        with self.provider.cached_database.open() as db:
-            cache = self._cached_selection(db, self._report_limit)
-            structure, rows, meta = self._report.render(cache, db.adapter, self._report_plan, True)
-        self.data.set_item('selection_group_structure', structure)
-        self.data.set_item('selection_group_metadata', meta)
-        self.data.set_item('selection_groups', rows)
+        self._group_revision = 0
+        self.order = ''
+        self._configure_groups(self._report_plan, True, True)
         root.dataController(func='selection_branch', subscribe_selection_branch=True)
         root.dataController(func='selection_viewport', subscribe_selection_viewport=True)
-        self.order = ''
+
+    def _refresh_detail(self):
         self.details()
 
     def details(self, start=0, count=200, reset=True):
@@ -258,25 +348,3 @@ class _BranchSelection:
         except Exception:
             self.order = previous
             raise
-
-    def selection_branch(self, node, path=None, keys=None, _subscription_metadata=None):
-        report = self._report
-        if path is not None:
-            if path not in report.paths or path in report.loaded:
-                return
-            with self.provider.cached_database.open() as db:
-                cached = self._cached_selection(db, self._report_limit)
-                _, children, labels = report.render(cached, db.adapter, report.plan, True, parent_path=path)
-            meta = self.data['selection_group_metadata'].deepcopy()
-            rows = self.data['selection_groups'].deepcopy()
-            for item in labels:
-                meta.set_item(item.label, item.value.deepcopy())
-            if not len(children):
-                meta[path].set_item('hasChildren', False)
-            for item in children:
-                rows.set_item(item.label, None, _attributes=item.attr)
-            self.data.set_item('selection_group_metadata', meta)
-            self.data.set_item('selection_groups', rows)
-        elif isinstance(keys, list) and keys != self._selected and all(k in report.branches for k in keys):
-            self._selected = keys
-            self.details()

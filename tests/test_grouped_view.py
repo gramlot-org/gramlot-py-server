@@ -20,10 +20,12 @@ class Cache:
             ('A', 1, 10), ('A', 1, None), ('A', 2, 20), (None, 2, 30),
             ("O'Brien", 1, 40), ('A', 1, -1)])
 
-    def query(self, *, columns, where, limit, offset, sqlparams, group_by=None, order_by=None):
+    def query(self, *, columns, where, limit=-1, offset=0, sqlparams, group_by=None, order_by=None, having=None):
         self.sql = f'SELECT {columns} FROM rows WHERE {where or "1"}'
         if group_by:
             self.sql += f' GROUP BY {group_by}'
+        if having:
+            self.sql += f' HAVING {having}'
         if order_by:
             self.sql += f' ORDER BY {order_by}'
         self.params = sqlparams
@@ -158,3 +160,27 @@ def test_primary_sort_before_pagination():
     for invalid in [('idx', 'ASC'), ('hidden', 'DESC'), ('price', 'wrong')]:
         with pytest.raises(ValueError, match='ordering'):
             view.details(cache, 1, [], sort=[invalid])
+
+
+def test_report_branches_reuse_the_projection_and_preserve_null():
+    from gramlot_py_server.db.group_report import _Report
+
+    cache = Cache()
+    report = _Report([('state', 'State', 'T'), ('year', 'Year', 'L'), ('price', 'Price', 'N')])
+    plan = [dict(field='state', caption='State', mode='break'),
+            dict(field='year', caption='Year', mode='break'),
+            dict(field='price', caption='Price', mode='sum')]
+    report.render(cache, None, plan, True)
+    null_key = next(k for k, v in report.branches.items() if v[0][1] is None)
+    where, params = report.branch_filter([null_key])
+    assert cache.query(columns='*', where=where, sqlparams=params).count() == 1
+    key = next(k for k, v in report.branches.items() if v[0][1] == 'A')
+    path = next(p for p, (token, _) in report.paths.items() if token == key)
+    report.render(cache, None, plan, True, parent_path=path)
+    child = next(k for k, v in report.branches.items() if len(v) == 2 and v[1][1] == 1)
+    where, params = report.branch_filter([child])
+    assert cache.query(columns='*', where=where, sqlparams=params).count() == 3
+    report.render(cache, None, plan, False)
+    assert report.total == 4
+    with pytest.raises(ValueError, match='expired'):
+        report.branch_filter([child])

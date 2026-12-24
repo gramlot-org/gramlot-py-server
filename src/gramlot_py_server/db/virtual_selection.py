@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from genro_bag import Bag
 from gramlot import PageStore
+from .group_report import _GroupControls, _structure
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,11 @@ def _sort_criteria(sorted_by, fields):
 class _ColumnError(ValueError):
     """A field validation failure safe to display in the configurator."""
 
-class VirtualSelectionStore(PageStore):
+def _initial_group_structure():
+    return _structure([('dimension', 'Group', 'T', '70%', {}), ('nrows', 'Count', 'L', '30%', {})])
+
+
+class VirtualSelectionStore(_GroupControls, PageStore):
     """The application supplies the projection, table, ordering and authorized limits."""
 
     _column_specs = ()
@@ -130,13 +135,24 @@ class VirtualSelectionStore(PageStore):
         self._timings = dict(count_ms=0, materialize_ms=0, search_ms=0, sort_ms=0)
         if self.group_by and (self.group_by not in self.fields or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', self.group_by)):
             raise ValueError('Invalid grouping column')
+        self.data.set_item('selection_group_structure', _initial_group_structure())
         self.data.set_item('selection_groups', Bag())
         self.data.set_item('selection_ready', True)
         self.data.set_item('selection_window', Bag())
         root.dataController(func='selection_request', subscribe_selection_request=True)
 
+        if self.group_by:
+            self._group_revision = 0
+            self._report = None
+            self._selected = []
+            root.dataController(func='selection_branch', subscribe_selection_branch=True)
         if self._column_specs:
             self._bind_fields_tree(root)
+
+    def _refresh_detail(self):
+        self._branch_total = None
+        self._revision += 1
+        self.data.set_item('selection_window', Bag(dict(branch_revision=self._revision)))
 
     def _bind_fields_tree(self, root):
         self.primary = deepcopy(list(self._column_specs))
@@ -481,8 +497,22 @@ class VirtualSelectionStore(PageStore):
             self._timings['sort_ms'] = (perf_counter() - tick) * 1000
         if changed or seed != self._seed:
             tick = perf_counter()
-            self._total = cached.search(seed.strip() or None)
+            self._total = self._base_total = cached.search(seed.strip() or None)
             self._timings['search_ms'] = (perf_counter() - tick) * 1000
+        self._total = self._base_total
+        if self.group_by and self._selected and not changed and seed == self._seed:
+            where, params = self._report.branch_filter(self._selected)
+            if self._branch_total is None:
+                self._branch_total = cached.query(where=where, sqlparams=params).count()
+            self._total = self._branch_total
+            start = 0 if criteria_changed else min(start, max(0, self._total-count))
+            tick = perf_counter()
+            order = [f'${field} {"ASC" if direction == "a" else "DESC"}' for field, direction in criteria]
+            order.append('$' + self.fields[0])
+            records = cached.query(columns=', '.join('$'+f for f in self.fields),
+                where=where, sqlparams=params, order_by=', '.join(order),
+                limit=count, offset=start).fetch(row_factory=dict)
+            return start, records, (perf_counter()-tick)*1000
         start = 0 if criteria_changed else min(start, max(0, self._total - count))
         tick = perf_counter()
         records = [dict(row.items()) for row in cached.query(start=start, count=count).fetch()]
@@ -524,7 +554,20 @@ class VirtualSelectionStore(PageStore):
                         self._filter_resident(seed, criteria)
                     records, start, window_ms = self._resident, 0, 0
                 if self.group_by and (changed or seed != self._seed):
-                    self.data.set_item('selection_groups', self._groups(table))
+                    self._report_limit = limit
+                    if self._cached:
+                        plan = self._report.plan if self._report else [
+                            dict(field=self.group_by, caption=self.group_by, mode='break')]
+                        self._render_groups(mydb, plan, self._tree if self._report else True,
+                                            self._counter if self._report else True)
+                    else:
+                        self._selected = []
+                        self._report = None
+                        self.data.set_item('selection_group_window', None)
+                        self.data.set_item('selection_group_metadata', None)
+                        self.data.set_item('selection_group_state', None)
+                        self.data.set_item('selection_group_structure', _initial_group_structure())
+                        self.data.set_item('selection_groups', self._groups(table))
                 if criteria_changed and not changed:
                     self._revision += 1
                 self._seed, self._sort = seed, sorted_by

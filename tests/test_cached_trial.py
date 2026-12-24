@@ -60,7 +60,8 @@ def test_cached_trial_resident_windows_server_criteria_and_cleanup():
 @pytest.mark.parametrize('order', ['id:x', 'missing:a', 'id:a,id:d', 'id:a;DROP TABLE x', 'id'])
 def test_sort_protocol_rejects_unsupported_sql(order):
     with pytest.raises(ValueError):
-        page_module().sort_criteria(order)
+        from gramlot_py_server.db.virtual_selection import _sort_criteria
+        _sort_criteria(order, page_module().PageStore.fields)
 
 
 def test_threshold_uses_actual_count_and_is_configurable():

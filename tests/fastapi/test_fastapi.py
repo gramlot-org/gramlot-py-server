@@ -130,7 +130,7 @@ def test_mount_path_companions_and_content_security_policy(tmp_path):
     assert resources["css"] == [
         *standard_css("/nested"), "/nested/themes/theme.css", "local.css", "/nested/index.css"
     ]
-    assert resources["js"] == [{"url": "/nested/index.js", "group": None}]
+    assert resources["js"] == [{"url": "/nested/index.js?v=2baf5d2a9360d106", "group": None}]
     for url, media_type in (("/nested/themes/theme.css", "text/css"),
                             ("/nested/index.css", "text/css"),
                             ("/nested/index.js", "text/javascript")):
@@ -162,7 +162,7 @@ def test_page_module_is_served_for_its_logic(tmp_path):
     (pages / "foo.js").write_text(PAGE_MODULE)
     client = TestClient(Application(pages, mount_path="/nested"))
     argument = json.loads(BOOTSTRAP.search(client.get("/nested/foo").text).group(3))
-    assert argument["resources"]["js"] == [{"url": "/nested/foo.js", "group": None}]
+    assert argument["resources"]["js"] == [{"url": "/nested/foo.js?v=321c65323877c09d", "group": None}]
     response = client.get("/nested/foo.js")
     assert response.status_code == 200
     assert response.headers["content-type"] == "text/javascript; charset=utf-8"

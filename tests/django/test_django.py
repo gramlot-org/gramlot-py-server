@@ -164,7 +164,7 @@ def test_mount_path_companions_and_content_security_policy(tmp_path):
     assert argument["resources"]["css"] == [
         *standard_css("/hello"), "/hello/themes/theme.css", "local.css", "/hello/index.css"
     ]
-    assert argument["resources"]["js"] == [{"url": "/hello/index.js", "group": None}]
+    assert argument["resources"]["js"] == [{"url": "/hello/index.js?v=2baf5d2a9360d106", "group": None}]
     for url, media_type in (("/hello/themes/theme.css", "text/css"),
                             ("/hello/index.css", "text/css"),
                             ("/hello/index.js", "text/javascript")):
@@ -199,7 +199,7 @@ def test_page_module_is_served_for_its_logic(tmp_path):
     clear_url_caches()
     client = Client()
     argument = json.loads(BOOTSTRAP.search(client.get("/hello/foo").content.decode()).group(3))
-    assert argument["resources"]["js"] == [{"url": "/hello/foo.js", "group": None}]
+    assert argument["resources"]["js"] == [{"url": "/hello/foo.js?v=321c65323877c09d", "group": None}]
     response = client.get("/hello/foo.js")
     assert response.status_code == 200
     assert response["Content-Type"] == "text/javascript; charset=utf-8"

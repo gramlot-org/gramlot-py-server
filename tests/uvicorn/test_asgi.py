@@ -204,7 +204,7 @@ async def test_companions_and_page_css_below_the_pages_folder(tmp_path):
             *standard_css("/py"), "/py/themes/theme.css", "local.css",
             "https://cdn.example/remote.css", "/py/index.css"
         ]
-        assert resources["js"] == [{"url": "/py/index.js", "group": None}]
+        assert resources["js"] == [{"url": "/py/index.js?v=2baf5d2a9360d106", "group": None}]
         for url, media_type in (("/py/themes/theme.css", "text/css"),
                                 ("/py/index.css", "text/css"),
                                 ("/py/index.js", "text/javascript")):
@@ -240,7 +240,7 @@ async def test_page_module_is_served_for_its_logic(tmp_path):
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         _, _, argument = bootstrap((await client.get("/py/foo")).text)
-        assert argument["resources"]["js"] == [{"url": "/py/foo.js", "group": None}]
+        assert argument["resources"]["js"] == [{"url": "/py/foo.js?v=321c65323877c09d", "group": None}]
         response = await client.get("/py/foo.js")
         assert response.status_code == 200
         assert response.headers["content-type"] == "text/javascript; charset=utf-8"

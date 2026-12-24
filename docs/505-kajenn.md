@@ -548,6 +548,121 @@ this branch does not claim safe cancellation of an in-flight async database I/O.
 This integration requires a core release with the host database API.
 
 
+
+### Form clusters and Asqueel
+
+The Python adapter interprets the Gramlot Form protocol. Asqueel supplies the tables,
+relations, locked reads and transactional writes. The portable `save_record` service
+remains a single-row operation.
+
+Authorize the entire change set before calling the writer, including related rows,
+fields, identifiers and deletes. The writer does not register a public endpoint.
+Use a server-owned debug directory only in tests. It can contain record data.
+
+Declare the policies on the page. Package defaults apply to its tables.
+A qualified table entry overrides the matching keys, including an explicit
+`False`. Each recursive write uses the target table's options.
+
+```python
+from gramlot_py_server.db.asqueel import AsqueelPage
+
+
+class Page(AsqueelPage):
+    recordClusterOptions = {
+        "sales": {"noChangeMerge": True},
+        "sales.customer": {"noChangeMerge": False, "invalidFields": "invalid_fields"},
+    }
+```
+
+From an authorized server operation call
+`self.writeRecordCluster("sales.customer", recordCluster, recordClusterAttr)`.
+Never take the policies from request parameters. The optional `invalidFields`
+names a physical column for the JSON report in `_invalidFields`. Corrections
+clear that column. Leave `noTestForMerge` disabled to detect field conflicts.
+
+#### Changeset format
+
+`recordCluster` is a Bag. `recordClusterAttr` is a dict.
+
+| Item | Meaning |
+|---|---|
+| Field node `<column>` | The new value. Its `oldValue` attribute is the value the form read. |
+| Field attribute `_gnrbag` | The value is a Bag column. The merge check does not compare it. |
+| Node `@<relation>` with `mode='O'` | A related-one cluster: a Bag with its own attributes. |
+| Node `@<relation>` with `mode='M'` and `one_one` | A reverse one-to-one cluster. |
+| Node `@<relation>` with `mode='M'` | A Bag of child clusters, one node for each row. |
+| Node `@<relation>_removed` | A Bag of child clusters to delete. |
+| `_pkey` | The key of an existing record, typed as `record()` takes it. A composite key is its serialized string. |
+| `_newrecord` | The record is new. |
+| `_deleterecord` | Delete the record. With `_newrecord`, nothing is written. |
+| `lastTS` | The `lastTS` value the form read, as a string. |
+
+Every child cluster uses the same attributes, recursively.
+A relation node with the value `None` carries no change and is ignored.
+A relation node without `mode` takes the mode of the model relation.
+A node whose mode contradicts the model relation raises `ValueError`.
+The adapter removes the relation nodes from `recordCluster`, as the legacy does.
+
+#### Write order
+
+1. Remove the relation nodes from the changeset.
+2. For an existing record, read the row again with the dialect row lock.
+3. Check concurrent edits (see below).
+4. For a delete, run the table `delete()`, with its cascades, and return `None`.
+5. Write each related-one cluster. Copy its key into the main record.
+   Write its `lastTS` into `recordClusterAttr['lastTS_<relation>']`.
+6. Insert the new record, or update the existing record when its fields changed.
+7. Write each reverse one-to-one and related-many cluster.
+   A new child receives the key of the main record.
+   Children with `_deleterecord` are deleted.
+
+Each step calls the ordinary `insert`, `update` and `delete` commands.
+Triggers, counters, generated keys, defaults, constraints and cascades run as
+for single-record writes. Composite relation keys copy each physical member.
+The adapter returns the written record as a dict, with generated keys and
+`lastTS`, or `None` after a delete.
+
+#### Concurrent edits
+
+For an existing record with changed fields or a delete:
+
+- `changed_TS` is true when `lastTS` is present and differs from the stored value.
+- A changed `lastTS` refuses the save when the table has `noChangeMerge`.
+- A changed `lastTS` always refuses a delete.
+- Without `noTestForMerge`, the fields are compared when `lastTS` changed or is missing.
+  A field conflicts when its new value differs from the stored value and its
+  `oldValue` also differs from the stored value. A conflict refuses the save.
+- An unchanged `lastTS` skips the field comparison.
+- A record that another user deleted refuses the save.
+
+The refusals raise `SaveException`. Its `msgargs` contain `fldname`, `oldValue`
+and `newValue` for a field conflict. The message names the field and the two values.
+
+#### Transaction
+
+The whole cluster runs in one write operation of the caller transaction.
+A hook that calls `commit()` during the cluster raises `TransactionStateError`.
+Any error, from SQL or from Python, makes the connection rollback-only.
+After an error, roll back the entire transaction.
+
+#### Read-only relations
+
+A virtual relation is read-only. A cluster node for a virtual relation raises
+`UnsupportedFeatureError`. A label that is not a model relation raises `ValueError`.
+
+#### Differences from GenroPy
+
+- When only a related-one node changes the parent foreign key, the parent
+  is updated even if no scalar changes were sent.
+- Optional `debugPath` writes XML dumps of the scalar and related changes to a trusted local directory. Relation names are checked against the model before writing.
+- A successful insert or update returns a dict.
+- `lastTS` values are compared as strings on both sides.
+- A `lastTS` for a table without a `lastTS` column raises `ValueError`.
+- A record that another user deleted raises `SaveException`, not a missing-record error.
+- A related-one cluster with `_deleterecord` raises `UnsupportedFeatureError`.
+  The legacy fails with a `TypeError` in this case.
+- Store routing (`storename`, `storefield`) is not available, as for every write.
+
 <a id="gp-505-045"></a>
 
 ## 045 · Customer gallery with Asqueel and SQLite

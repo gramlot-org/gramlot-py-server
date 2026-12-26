@@ -10,6 +10,7 @@ from rpc_checks import server_message
 from kajenn import AsgiServer, AuthApplicationBase
 from kajenn_support import auth_site, running_kajenn
 from kajenn.config.templates import DefaultConfiguration
+from kajenn.middleware.session import SessionMiddleware
 from gramlot_py_server.kajenn import Application
 from page_store_checks import PageStoreChecks, PAGES, channel, open_page, rpc
 
@@ -146,24 +147,58 @@ async def socket_outcome(send, receive, call_id):
 
 
 @pytest.mark.asyncio
-async def test_open_socket_follows_the_session(tmp_path, tmp_path_factory):
+@pytest.mark.parametrize("options", [{}, {"spawner": "subprocess"}], ids=["local", "remote"])
+@pytest.mark.parametrize("end", ["logout", "expiry"])
+async def test_open_socket_follows_the_session(tmp_path, tmp_path_factory, options, end):
     """Each RPC on an open socket reads the session again: logout and tag changes apply at once."""
     (tmp_path / "index.py").write_text(SESSION_PAGE)
-    app = auth_site(tmp_path, tmp_path_factory.mktemp("auth"), mount="", websocket=True)
+    app = auth_site(tmp_path, tmp_path_factory.mktemp("auth"), mount="a2", websocket=True, **options)
     async with running_kajenn(app), httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            transport=httpx.ASGITransport(app=app), base_url="http://test:8000") as client:
         signed = await client.post("/_auth/login", json={"identity": "ada", "password": "ada-secret"})
         assert signed.status_code == 200
-        page_id, cookie = await open_page(client)
-        async with channel(app, cookie, page_id) as (opened, send, receive):
+        page_id, cookie = await open_page(client, "/a2")
+        async with channel(app, cookie, page_id, prefix="/a2") as (opened, send, receive):
             assert opened["type"] == "websocket.accept"
             assert await socket_outcome(send, receive, "before") == "allowed"
             store = app.applications["_auth"].store
             store.save_user({**store.get_user("ada"), "tags": ["staff"]})
             await app.forget_credentials_everywhere()
             assert await socket_outcome(send, receive, "demoted") == "not_authorized"
-            assert (await client.post("/_auth/logout")).status_code == 200
+            store.save_user({**store.get_user("ada"), "tags": ["admin"]})
+            await app.forget_credentials_everywhere()
+            assert await socket_outcome(send, receive, "restored") == "allowed"
+            if end == "logout":
+                assert (await client.post("/_auth/logout")).status_code == 200
+            else:
+                layer = app.get_middleware(SessionMiddleware)
+                session = layer.get_session({"headers": [(b"cookie", cookie.encode())]})
+                session.meta["last_access"] -= session.meta["ttl"] + 1
+                assert session.is_expired()
             assert await socket_outcome(send, receive, "after") == "not_authenticated"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("options", [{}, {"spawner": "subprocess"}], ids=["local", "remote"])
+async def test_socket_credentials_take_precedence_over_the_session(tmp_path, tmp_path_factory, options):
+    """Two live sockets for the same browser must resolve their own credentials."""
+    (tmp_path / "index.py").write_text(SESSION_PAGE)
+    site = auth_site(tmp_path, tmp_path_factory.mktemp("auth"), mount="a2", websocket=True, **options)
+    async with running_kajenn(site), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=site), base_url="http://test:8000") as client:
+        signed = await client.post("/_auth/login", json={"identity": "ada", "password": "ada-secret"})
+        assert signed.status_code == 200
+        first, cookie = await open_page(client, "/a2")
+        second, _ = await open_page(client, "/a2")
+        headers = ((b"authorization", b"Basic " + base64.b64encode(b"bob:bob-secret")),)
+        async with channel(site, cookie, first, prefix="/a2") as (opened, send, receive), \
+                channel(site, cookie, second, prefix="/a2", headers=headers) as (other, send_b, receive_b):
+            assert opened["type"] == other["type"] == "websocket.accept"
+            assert await socket_outcome(send, receive, "ada") == "allowed"
+            assert await socket_outcome(send_b, receive_b, "bob") == "not_authorized"
+            assert (await client.post("/_auth/logout")).status_code == 200
+            assert await socket_outcome(send, receive, "logged_out") == "not_authenticated"
+            assert await socket_outcome(send_b, receive_b, "still_bob") == "not_authorized"
 
 
 @pytest.mark.asyncio

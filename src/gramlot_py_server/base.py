@@ -41,7 +41,7 @@ from gramlot.server import (
     runtime_asset,
 )
 
-from .collection_resources import GramlotCollectionResources, _CollectionFileServer
+from .collection_resources import GramlotCollectionResources, _Asset, _CollectionFileServer
 from gramlot.page import UnsupportedDb
 from .storage import Storage
 
@@ -101,6 +101,7 @@ class Reply:
     body: bytes
     content_type: str
     headers: tuple[tuple[str, str], ...]
+    asset: _Asset | None = None
 
 
 def site_applications(applications: Any, adapter_class: type) -> list[Any]:
@@ -355,7 +356,15 @@ class Adapter:
             resource = self.collection_resources.asset(parts[0], "sha256:" + parts[1], parts[2]) if len(parts) == 3 else None
             if resource is None:
                 return self.reply(404, "Not found")
-            return await self.send_file(request, resource, self.media_type(Path(resource.name)), "public, max-age=31536000, immutable")
+            asset = _Asset(resource, request.method == "HEAD")
+            try:
+                length = await asyncio.to_thread(asset.length)
+            except FileNotFoundError:
+                return self.reply(404, "Not found")
+            headers = (("Cache-Control", "public, max-age=31536000, immutable"),)
+            if length is not None:
+                headers += (("Content-Length", str(length)),)
+            return Reply(200, b"", self.media_type(Path(parts[2])), headers, asset)
         if path == "/app.webmanifest":
             return await self.manifest(request)
         if path == server.markdown_url:

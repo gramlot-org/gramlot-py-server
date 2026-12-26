@@ -17,6 +17,7 @@ from .collection_resources import _CollectionFileServer
 from kajenn import RoutedApplication
 from kajenn.exceptions import HTTPException, WebSocketDisconnect
 from kajenn.middleware.session import SessionMiddleware
+from kajenn.streaming import StreamingResponse
 from kajenn.websocket import WebSocket
 
 from gramlot.page import UnsupportedDb
@@ -373,6 +374,9 @@ class Application(_KajennPause, _KajennDatabases, _KajennOperations, _AsgiUpload
                     if_none_match=self.raw_header(_request, b"if-none-match"),
                     if_modified_since=self.raw_header(_request, b"if-modified-since"),
                 ))
+        if reply.asset is not None:
+            return StreamingResponse(reply.asset.async_chunks(), status_code=reply.status,
+                                     headers={"Content-Type": reply.content_type, **dict(reply.headers)})
         for name, value in reply.headers:
             _request.response.set_header(name, value)
         _request.response.status_code = reply.status

@@ -16,7 +16,6 @@ from genro_toolbox import tags_match
 from .collection_resources import _CollectionFileServer
 from kajenn import RoutedApplication
 from kajenn.exceptions import HTTPException, WebSocketDisconnect
-from kajenn.middleware.session import SessionMiddleware
 from kajenn.streaming import StreamingResponse
 from kajenn.websocket import WebSocket
 
@@ -83,7 +82,7 @@ class _KajennFileServer(_CollectionFileServer):
     ``evaluate_auth`` evaluates a rule with ``genro_toolbox.tags_match`` against
     the tags of the Kajenn avatar that the adapter passes with each call
     (``identity``), as the genro-routes ``AuthPlugin`` does for route entries. The
-    server keeps no identity: HTTP supplies it per request, WebSocket at handshake.
+    server keeps no identity: HTTP supplies it per request, the store socket on every RPC.
     """
 
     async def _run(self, request, owner, identity, response):
@@ -333,16 +332,8 @@ class Application(_KajennPause, _KajennDatabases, _KajennOperations, _AsgiUpload
 
     @property
     def login_settings(self) -> dict | None:
-        """``{dialogUrl, logoutUrl}`` when the site's ``_auth`` application serves a login dialog, else None.
-
-        The ``_auth`` application names its dialog in ``login_dialog_url``. An ``_auth`` application
-        without that attribute (Kajenn before 0.10.2), or with the value None, serves no dialog.
-        """
-        auth = self.server.applications.get("_auth") if self.server is not None else None
-        url = getattr(auth, "login_dialog_url", None)
-        if url is None:
-            return None
-        return {"dialogUrl": url, "logoutUrl": f"/{auth.mount}/logout"}
+        """Public login URLs supplied by Kajenn for local and remote applications."""
+        return self.server.login_settings if self.server is not None else None
 
     def login_module(self) -> str:
         """The text of ``kajenn_login.js`` with the login settings of the site."""
@@ -428,15 +419,8 @@ class Application(_KajennPause, _KajennDatabases, _KajennOperations, _AsgiUpload
             self.server.websockets.unregister(socket)
 
     async def socket_identity(self, scope):
-        """The identity of a socket scope now: its credential, else the session of its cookie token.
-
-        The session middleware never sees a socket scope: the session is read from that middleware for
-        the cookie token the handshake sent. A login renews the token and a logout deletes the session,
-        so after either the token of the handshake leads to no session.
-        """
-        layer = self.server.get_middleware(SessionMiddleware)
-        scope["session"] = layer.get_session(scope) if layer is not None else None
-        return await self.server.authenticate(scope)
+        """Ask Kajenn for the current identity at handshake and on every store RPC."""
+        return await self.server.socket_identity(self, scope)
 
     async def call_identity(self, scope):
         """The identity of one call on the socket ``scope``: ``socket_identity``, None when refused.

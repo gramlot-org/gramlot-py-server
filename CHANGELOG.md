@@ -7,6 +7,16 @@ in `.github/release-notes/`.
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-12-26
+
+- Resolve login settings and classic WebSocket identities through Kajenn
+  on local and remote hosts. Permission changes, session expiry and logout
+  take effect on the next protected call without reopening the socket.
+- Share collection inventories and stream assets across Python hosts.
+- **Migration required.** Use Gramlot 0.7.1 or later and upgrade Kajenn
+  primary and workers together to 0.11.0 or later. Visual editing now
+  belongs to Gramlot Studio.
+
 ## [0.7.0] — 2026-12-24
 
 ### Added

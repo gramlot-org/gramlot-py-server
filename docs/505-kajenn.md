@@ -229,6 +229,21 @@ with credentials answers 401. A rule with a syntax error is the outcome `applica
 Registering the endpoints as genro-routes `RouterNode`s, with the OpenAPI, env
 and logging plugins, belongs to genro-kajenn, not to this adapter.
 
+Use Kajenn 0.11.0 or later on both the primary and workers. The adapter
+reads public dialog and logout URLs from `server.login_settings` at startup.
+With `None` the page omits the login module. These settings never grant access.
+
+**Classic WebSocket identity.** At handshake and for every store RPC,
+`Application.socket_identity` asks `server.socket_identity(self, scope)`.
+The primary resolves credentials, giving Authorization precedence over the
+browser session. Session cookies and credentials stay on the primary.
+Remote workers use the stream reference scoped to the application and connection.
+
+On an open socket, the next protected call returns `not_authorized` after
+role removal and credential cache invalidation. Restoring the role and
+invalidating the cache restores access. Logout and session expiry instead
+give `not_authenticated`. SPA uses its separate visit transport.
+
 <a id="gp-505-030"></a>
 
 ## 030 · Learn authorization through the existing Kajenn identity

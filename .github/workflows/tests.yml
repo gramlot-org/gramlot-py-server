@@ -47,7 +47,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -58,6 +57,8 @@ jobs:
             extras: fastapi,uvicorn
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -78,16 +79,6 @@ jobs:
           python -m coverage run -m pytest -q tests/${{ matrix.framework }}
           python -m coverage report
           python -m coverage xml -o coverage.xml
-      - name: Upload coverage
-        if: ${{ matrix.python-version == '3.12' && !cancelled() }}
-        uses: codecov/codecov-action@v5
-        with:
-          use_oidc: true
-          files: coverage.xml
-          flags: ${{ matrix.framework }}
-          disable_search: true
-          fail_ci_if_error: false
-
   repository:
     # Required: the tests that span the repository, such as the README blocks.
     runs-on: ubuntu-latest
@@ -102,6 +93,8 @@ jobs:
       GRAMLOT_TEST_POSTGRES_DSN: postgresql://postgres:postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -120,6 +113,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -143,7 +138,30 @@ jobs:
       - name: Kajenn Asqueel SQLite customer gallery
         run: node scripts/verify_kajenn_db_gallery.mjs "$(command -v python)" "$PLAYWRIGHT_ENTRY" chromium
 
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build once for clean installs and isolated benchmarks
+        run: |
+          python -m pip install build
+          python -m build --wheel -o dist .
+          sha256sum dist/*.whl
+          df -h .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adapter-wheel
+          path: dist/*.whl
+          retention-days: 1
+          if-no-files-found: error
+
   install:
+    needs: wheel
     # Required: gramlot <environment> new from a clean install of the built wheel.
     runs-on: ubuntu-latest
     strategy:
@@ -152,6 +170,8 @@ jobs:
         framework: [uvicorn, django, flask, fastapi, kajenn]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -163,10 +183,10 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/playwright" --no-fund --no-audit playwright
           "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
           echo "PLAYWRIGHT_ENTRY=$RUNNER_TEMP/playwright/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
-      - name: Build the wheel
-        run: |
-          python -m pip install build
-          python -m build --wheel -o dist .
+      - uses: actions/download-artifact@v4
+        with:
+          name: adapter-wheel
+          path: dist
       - name: New project from a clean install
         run: python scripts/verify_install.py ${{ matrix.framework }} dist/gramlot_py_server-*.whl "$PLAYWRIGHT_ENTRY" chromium
 
@@ -180,6 +200,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           path: gramlot-py-server
       - name: Check out the core at main
         uses: actions/checkout@v4
@@ -213,6 +234,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

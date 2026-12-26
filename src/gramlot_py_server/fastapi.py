@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 from gramlot_py_server import base
 from gramlot_py_server.scaffold import add_new
@@ -59,6 +59,9 @@ class Pages(base.Adapter):
     @staticmethod
     def response(reply: base.Reply) -> Response:
         """The Starlette response of a ``Reply``."""
+        if reply.asset is not None:
+            return StreamingResponse(reply.asset.async_chunks(), status_code=reply.status,
+                                     headers={"Content-Type": reply.content_type, **dict(reply.headers)})
         return Response(reply.body, status_code=reply.status,
                         headers={"Content-Type": reply.content_type, **dict(reply.headers)})
 

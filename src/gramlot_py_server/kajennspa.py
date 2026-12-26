@@ -12,6 +12,7 @@ from gramlot.server import PageExpired
 from kajenn import Page as KajennPage, Request, SpaApplicationBase, SpaRegistry
 from kajenn.exceptions import HTTPForbidden, WebSocketDisconnect
 from kajenn.spa_registry import UnknownPage
+from kajenn.streaming import StreamingResponse
 from kajenn.websocket import WebSocket
 
 from . import base
@@ -218,6 +219,9 @@ class PagesDispatcher(_KajennOperations, base.Adapter, RoutingClass):
                         ),
                     )
                 )
+        if reply.asset is not None:
+            return StreamingResponse(reply.asset.async_chunks(), status_code=reply.status,
+                                     headers={"Content-Type": reply.content_type, **dict(reply.headers)})
         for name, value in reply.headers:
             if name.lower() != "set-cookie":
                 _request.response.set_header(name, value)

@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from uuid import uuid4
 from contextlib import asynccontextmanager
 
 import httpx
@@ -21,22 +22,27 @@ pytestmark = pytest.mark.skipif(
     reason="kajennspa requires Kajenn SPA and Gramlot lifecycle hooks",
 )
 
-RECIPE = """
+SITE_MODULE = """
 from genro_routes import route
-from pathlib import Path
-from genro_storage import StorageManager
-from kajenn import AuthApplicationBase
-from kajenn.config.templates import DefaultConfiguration
 from gramlot_py_server.kajennspa import Application
 
+
 class SiteApp(Application):
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.add_pages("second", PAGES)
+    def __init__(self, *, pages, **kwargs):
+        super().__init__(pages=pages, **kwargs)
+        self.add_pages("second", pages)
 
     @route()
     def total(self, n: int):
         return {"answer": n + 1}
+"""
+
+RECIPE = """
+from pathlib import Path
+from genro_storage import StorageManager
+from kajenn import AuthApplicationBase
+from kajenn.config.templates import DefaultConfiguration
+from SITE_MODULE import SiteApp
 
 class Site(DefaultConfiguration):
     def storage_section(self, cfg):
@@ -91,15 +97,20 @@ async def running(tmp_path, *, page_source=PAGE, **options):
     pages = tmp_path / "pages"
     pages.mkdir()
     (pages / "index.py").write_text(page_source)
+    # Each site has its own importable application class, also in a spawned worker.
+    module = f"site_{uuid4().hex}"
+    (tmp_path / f"{module}.py").write_text(SITE_MODULE)
     config = tmp_path / "config.py"
     config.write_text(
-        RECIPE.replace("PAGES", repr(str(pages)))
+        RECIPE.replace("SITE_MODULE", module).replace("PAGES", repr(str(pages)))
         .replace("OPTIONS", repr(options))
         .replace("STORAGE_KEY", repr(Fernet.generate_key().decode()))
     )
-    server = AsgiServer(config=str(config))
-    async with running_kajenn(server):
-        yield server
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(str(tmp_path))
+        server = AsgiServer(config=str(config))
+        async with running_kajenn(server):
+            yield server
 
 
 async def details(client, pid, branch="pages"):

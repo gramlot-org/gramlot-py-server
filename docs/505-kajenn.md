@@ -229,6 +229,22 @@ with credentials answers 401. A rule with a syntax error is the outcome `applica
 Registering the endpoints as genro-routes `RouterNode`s, with the OpenAPI, env
 and logging plugins, belongs to genro-kajenn, not to this adapter.
 
+The adapter requires Kajenn's `server.login_settings` API on both local and
+remote parents. Upgrade Kajenn together with the adapter. The published
+0.10.3 build lacks this API. A worker receives only the public dialog and
+logout URLs at startup. With `None` the page omits the login module. These
+settings never grant access or replace the request avatar.
+
+**Session limit for classic remote applications.** With Kajenn `6f080ab`,
+a browser session authenticates HTTP RPCs on the remote mount. The classic
+`/gramlot/store` WebSocket in that worker cannot resolve the session.
+It returns `not_authenticated` for a protected RPC even before logout.
+In the same check, HTTP and the local socket allowed an administrator,
+returned `not_authorized` after role removal and `not_authenticated` after
+logout. The SPA socket has its own visit transport. Its shared-store test
+does not establish session authentication for the classic socket.
+Keep the session cookie on the primary server.
+
 <a id="gp-505-030"></a>
 
 ## 030 · Learn authorization through the existing Kajenn identity

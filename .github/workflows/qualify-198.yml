@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: kajenn-org/kajenn
-          ref: fbd34ef0bbd3f0c55dfa9354bb403227db4cef53
+          ref: 6f080ab37eb96767706ea94d5c7b225fd6826b20
           path: kajenn
           persist-credentials: false
       - uses: actions/setup-python@v5

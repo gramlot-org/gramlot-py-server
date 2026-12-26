@@ -7,7 +7,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from rpc_checks import server_message
-from kajenn import AsgiServer
+from kajenn import AsgiServer, AuthApplicationBase
 from kajenn_support import auth_site, running_kajenn
 from kajenn.config.templates import DefaultConfiguration
 from gramlot_py_server.kajenn import Application
@@ -176,3 +176,19 @@ async def test_no_login_module_without_a_dialog(tmp_path, tmp_path_factory):
         page = await client.get("/")
         assert "serverAdapter" not in page.text
         assert (await client.get("/gramlot/kajenn-login.js")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_login_dialog_on_mounted_page(tmp_path, tmp_path_factory, monkeypatch):
+    monkeypatch.setattr(AuthApplicationBase, "login_dialog_url", "/_auth/ui/login", raising=False)
+    (tmp_path / "hello.py").write_text(SESSION_PAGE)
+    site = auth_site(tmp_path, tmp_path_factory.mktemp("auth"), mount="a2")
+    async with running_kajenn(site), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=site), base_url="http://test") as client:
+        page = await client.get("/a2/hello")
+        assert page.status_code == 200
+        assert "serverAdapter" in page.text
+        module = await client.get("/a2/gramlot/kajenn-login.js")
+        assert module.status_code == 200
+        assert '"dialogUrl": "/_auth/ui/login"' in module.text
+        assert '"logoutUrl": "/_auth/logout"' in module.text

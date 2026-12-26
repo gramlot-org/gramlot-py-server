@@ -333,16 +333,8 @@ class Application(_KajennPause, _KajennDatabases, _KajennOperations, _AsgiUpload
 
     @property
     def login_settings(self) -> dict | None:
-        """``{dialogUrl, logoutUrl}`` when the site's ``_auth`` application serves a login dialog, else None.
-
-        The ``_auth`` application names its dialog in ``login_dialog_url``. An ``_auth`` application
-        without that attribute (Kajenn before 0.10.2), or with the value None, serves no dialog.
-        """
-        auth = self.server.applications.get("_auth") if self.server is not None else None
-        url = getattr(auth, "login_dialog_url", None)
-        if url is None:
-            return None
-        return {"dialogUrl": url, "logoutUrl": f"/{auth.mount}/logout"}
+        """Public login URLs supplied by Kajenn for local and remote applications."""
+        return self.server.login_settings if self.server is not None else None
 
     def login_module(self) -> str:
         """The text of ``kajenn_login.js`` with the login settings of the site."""

@@ -1,0 +1,54 @@
+name: Kajenn login qualification
+on:
+  push:
+    branches: [ci/198-kajenn-login-settings]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: server
+      - uses: actions/checkout@v4
+        with:
+          repository: gramlot-org/gramlot
+          ref: 08480fe03bd4cbae315c19d5b1a54fdc51d3e0a1
+          path: gramlot
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kajenn-org/kajenn
+          ref: fbd34ef0bbd3f0c55dfa9354bb403227db4cef53
+          path: kajenn
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Record input revisions
+        run: |
+          git -C server rev-parse HEAD
+          git -C gramlot rev-parse HEAD
+          git -C kajenn rev-parse HEAD
+      - name: Prepare the integrated core and adapters
+        run: |
+          npm --prefix gramlot/js install --ignore-scripts --package-lock=false
+          npm --prefix gramlot/tools/gramlot-builder install --ignore-scripts --package-lock=false
+          npm --prefix gramlot/js run build
+          python -m pip install -U -e ./gramlot -e './server[test,uvicorn,django,flask,fastapi,kajenn]' 'kajenn-db[asqueel,sqlalchemy,django]' 'asqueel[migration]' -e ./kajenn
+          python -m pip check
+          python -m pip list | grep -E 'gramlot|kajenn'
+      - name: Test adapters and record disk use
+        working-directory: server
+        run: |
+          df -k .
+          (while true; do df -k . | tail -1 >> "$RUNNER_TEMP/usage"; sleep 3; done) &
+          monitor=$!
+          trap 'kill "$monitor"; awk "{print \$3}" "$RUNNER_TEMP/usage" | sort -n | tail -1' EXIT
+          python -m pytest -q

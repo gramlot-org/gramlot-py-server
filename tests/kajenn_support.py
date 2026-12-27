@@ -34,7 +34,7 @@ async def running_kajenn(server):
         await asyncio.gather(lifespan, return_exceptions=True)
 
 
-def auth_site(pages, storage_path, *, mount="page", websocket=False):
+def auth_site(pages, storage_path, *, mount="page", websocket=False, **page_options):
     """Serve Gramlot pages with two confirmed users in an isolated Kajenn auth store."""
     key = Fernet.generate_key().decode()
 
@@ -48,7 +48,7 @@ def auth_site(pages, storage_path, *, mount="page", websocket=False):
             apps = cfg.applications()
             apps.application(code="_auth", app_class=AuthApplicationBase)
             apps.application(code="pages", mount=mount, app_class=Application,
-                             pages=pages, websocket=websocket).request(body="raw")
+                             pages=pages, websocket=websocket, **page_options).request(body="raw")
 
     server = AsgiServer(config=Site)
     store = server.applications["_auth"].store

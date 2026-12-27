@@ -74,6 +74,16 @@ jobs:
           python -m twine check dist/*
       - name: Check that the wheel ships py.typed
         run: unzip -l dist/*.whl | grep -q 'gramlot_py_server/py.typed'
+      - name: Verify open sockets and SPA on the distribution before publication
+        run: |
+          set -euo pipefail
+          sha256sum dist/* > "$RUNNER_TEMP/distributions.sha256"
+          wheel=$(realpath dist/*.whl)
+          python -m pip install "gramlot-py-server[kajenn,test] @ file://$wheel"
+          python -m pip show gramlot gramlot-py-server kajenn kajenn-kbus
+          python -m pytest -q tests/kajenn/test_kajenn_page_store.py tests/kajenn/test_kajennspa.py \
+            -k 'socket_credentials or open_socket_follows or pages_and_shared_store'
+          sha256sum -c "$RUNNER_TEMP/distributions.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: distributions

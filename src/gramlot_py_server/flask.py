@@ -77,7 +77,8 @@ class Pages(base.Adapter):
     @staticmethod
     def response(reply: base.Reply) -> Response:
         """The Flask response of a ``Reply``."""
-        response = Response(reply.body, status=reply.status, content_type=reply.content_type)
+        body = reply.asset.chunks() if reply.asset is not None else reply.body
+        response = Response(body, status=reply.status, content_type=reply.content_type)
         response.headers.update(reply.headers)
         return response
 

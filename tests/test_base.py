@@ -215,3 +215,39 @@ def test_site_applications_refuses_a_mount_of_two_applications_and_a_class_of_an
                                 {"code": "b", "mount": "/", "pages": tmp_path}], _Named)
     with pytest.raises(TypeError, match="The app_class of 'gallery' must be a subclass of _Named"):
         base.site_applications([{"code": "gallery", "pages": tmp_path, "app_class": base.Adapter}], _Named)
+
+
+@pytest.mark.asyncio
+async def test_collection_file_head_and_parallel_gets_use_independent_offsets(adapter):
+    from gramlot.collections.charts import mygramlot
+
+    path = 'assets/libraries/plotly.js'
+    url = adapter.collection_resources.url(mygramlot, path)
+    head = await adapter.handle(base.Request('HEAD', url, base.stored(b'')))
+    first = await adapter.handle(base.Request('GET', url, base.stored(b'')))
+    second = await adapter.handle(base.Request('GET', url, base.stored(b'')))
+    assert head.headers == first.headers == second.headers
+    assert head.body == first.body == second.body == b''
+    assert list(head.asset.chunks()) == []
+    a, b = first.asset.chunks(), second.asset.chunks()
+    try:
+        assert next(a) == next(b)
+        a.close()
+        assert next(b)
+    finally:
+        a.close()
+        b.close()
+
+
+@pytest.mark.asyncio
+async def test_registered_file_replaced_by_symlink_is_not_served(adapter, tmp_path, monkeypatch):
+    original = tmp_path / 'asset.js'
+    original.write_bytes(b'original')
+    private = tmp_path / 'private'
+    private.write_bytes(b'private')
+    monkeypatch.setattr(adapter.collection_resources, 'asset', lambda *args: original)
+    original.unlink()
+    original.symlink_to(private)
+    for method in ('GET', 'HEAD'):
+        reply = await adapter.handle(base.Request(method, '/gramlot/collections/x/id/asset.js', base.stored(b'')))
+        assert reply.status == 404 and reply.asset is None

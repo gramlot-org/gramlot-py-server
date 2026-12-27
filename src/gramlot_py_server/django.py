@@ -8,7 +8,8 @@ from pathlib import Path
 from secrets import token_urlsafe
 
 from asgiref.sync import async_to_sync, iscoroutinefunction, sync_to_async
-from django.http import HttpRequest, HttpResponse
+from django.core.handlers.asgi import ASGIRequest
+from django.http import HttpRequest, HttpResponse, StreamingHttpResponse
 from django.urls import include, path
 from django.views.decorators.csrf import csrf_exempt
 
@@ -84,12 +85,16 @@ class Pages(base.Adapter):
             if_none_match=request.headers.get("If-None-Match", ""),
             if_modified_since=request.headers.get("If-Modified-Since", ""),
         ))
-        return self.response(reply)
+        return self.response(reply, asgi=isinstance(request, ASGIRequest))
 
     @staticmethod
-    def response(reply: base.Reply) -> HttpResponse:
+    def response(reply: base.Reply, *, asgi=False) -> HttpResponse:
         """The Django response of a ``Reply``."""
-        response = HttpResponse(reply.body, status=reply.status, content_type=reply.content_type)
+        if reply.asset is not None:
+            chunks = reply.asset.async_chunks() if asgi else reply.asset.chunks()
+            response = StreamingHttpResponse(chunks, status=reply.status, content_type=reply.content_type)
+        else:
+            response = HttpResponse(reply.body, status=reply.status, content_type=reply.content_type)
         for name, value in reply.headers:
             if name == "Set-Cookie":
                 # The test client keeps the cookies of ``response.cookies``, not the header.

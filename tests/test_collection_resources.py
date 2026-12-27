@@ -1,7 +1,9 @@
-"""Verified startup resources and page-specific bootstrap across all adapters."""
+"""Indexed package resources and page-specific bootstrap across all adapters."""
 import re
-from collections import Counter
+import asyncio
+from pathlib import Path
 from gramlot.collection import standard_collections
+from gramlot_py_server.collection_resources import GramlotCollectionResources, _BLOCK_SIZE
 from urllib.error import HTTPError
 from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
@@ -22,7 +24,7 @@ def module_url(document):
 
 
 @pytest.mark.parametrize('framework', ['uvicorn', 'django', 'flask', 'fastapi', 'kajenn'])
-def test_verified_resources_through_every_adapter(tmp_path, framework):
+def test_collection_resources_through_every_adapter(tmp_path, framework):
     pages(tmp_path)
     with served(framework, tmp_path, '/demo', None) as base:
         with urlopen(base + '/') as response:
@@ -38,8 +40,7 @@ def test_verified_resources_through_every_adapter(tmp_path, framework):
             assert int(response.headers['Content-Length']) == len(content)
         with urlopen(Request(url, method='HEAD')) as response:
             assert response.read() == b''
-            # Kajenn finalizes HEAD length from its empty body (upstream issue 77).
-            assert int(response.headers['Content-Length']) == (0 if framework == 'kajenn' else len(content))
+            assert int(response.headers['Content-Length']) == len(content)
             assert response.headers['Cache-Control'].endswith('immutable')
         with pytest.raises(HTTPError) as error:
             urlopen(Request(url, method='POST'))
@@ -50,27 +51,89 @@ def test_verified_resources_through_every_adapter(tmp_path, framework):
 
 
 @pytest.mark.asyncio
-async def test_registry_is_verified_once_and_reused(tmp_path, monkeypatch):
+async def test_registry_never_loads_asset_bodies_at_startup_or_on_head(tmp_path, monkeypatch):
     pages(tmp_path)
     calls = []
-    original = type(collection).verify
-    def counted(self):
-        calls.append(self.name)
-        return original(self)
-    monkeypatch.setattr(type(collection), 'verify', counted)
+    original = Path.open
+
+    def counted(self, *args, **kwargs):
+        if 'assets' in self.parts and 'collections' in self.parts:
+            calls.append(self)
+        return original(self, *args, **kwargs)
+
+    def unexpected_verification(self):
+        pytest.fail('A server must not recompute the package fingerprint')
+
+    monkeypatch.setattr(type(collection), 'verify', unexpected_verification)
+    monkeypatch.setattr(Path, 'open', counted)
     adapter = Adapter(tmp_path)
-    assert Counter(calls) == Counter(c.name for c in standard_collections())
     first = await adapter.gramlot_server.open_page('/input')
-    # Opening a page reuses the collections verified at registration.
-    assert Counter(calls) == Counter(c.name for c in standard_collections())
-    calls.clear()
     second = await adapter.gramlot_server.open_page('/input')
     assert first.page_id != second.page_id
     assert calls == []
     url = unquote(module_url(first.html))
     response = await adapter.handle(HostRequest('GET', url, stored(b'')))
-    assert response.status == 200
+    assert response.status == 200 and response.body == b''
+    head = await adapter.handle(HostRequest('HEAD', url, stored(b'')))
+    assert dict(head.headers) == dict(response.headers)
+    assert [part async for part in head.asset.async_chunks()] == []
     assert calls == []
+    chunks = [part async for part in response.asset.async_chunks()]
+    assert calls == [collection.resource(collection.module)]
+    assert b''.join(chunks) == collection.resource(collection.module).read_bytes()
     with pytest.raises(ValueError, match='reserved'):
         Adapter(tmp_path, assets={'/gramlot/collections/x': {'file': __file__, 'type': 'text/plain'}})
     adapter.shutdown()
+
+
+def test_process_index_is_shared_but_registration_and_mounts_are_local():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    ready = Barrier(4)
+    def mount(i):
+        registry = GramlotCollectionResources(base_url=f'/app{i}/collections')
+        ready.wait(timeout=10)
+        registry.register(standard_collections())
+        return registry
+
+    with ThreadPoolExecutor(4) as pool:
+        registries = list(pool.map(mount, range(4)))
+    assert len({id(r._inventories[collection.name]) for r in registries}) == 1
+    for i, registry in enumerate(registries):
+        assert registry.url(collection, collection.module).startswith(f'/app{i}/')
+        assert registry.asset(collection.name, collection.build_id, collection.grammar) is None
+        assert registry.asset(collection.name, collection.build_id, 'assets/../commands.json') is None
+    other = GramlotCollectionResources(base_url='/empty')
+    other.register(())
+    assert other.asset(collection.name, collection.build_id, collection.module) is None
+    with pytest.raises(ValueError, match='fixed'):
+        other.register((collection,))
+
+
+@pytest.mark.asyncio
+async def test_parallel_asset_delivery_has_separate_bounded_readers(tmp_path):
+    import hashlib
+    pages(tmp_path)
+    adapters = [Adapter(tmp_path) for _ in range(4)]
+    charts = next(c for c in standard_collections() if c.name == 'charts')
+    path = 'assets/libraries/plotly.js'
+    expected = hashlib.sha256(charts.resource(path).read_bytes()).digest()
+
+    async def download(adapter):
+        url = adapter.collection_resources.url(charts, path)
+        reply = await adapter.handle(HostRequest('GET', url, stored(b'')))
+        digest = hashlib.sha256()
+        total = 0
+        async for part in reply.asset.async_chunks():
+            assert 0 < len(part) <= _BLOCK_SIZE
+            total += len(part)
+            digest.update(part)
+        assert total == int(dict(reply.headers)['Content-Length']) > _BLOCK_SIZE
+        assert digest.digest() == expected
+
+    try:
+        await asyncio.gather(*(download(adapter) for adapter in adapters))
+    finally:
+        for adapter in adapters:
+            adapter.shutdown()

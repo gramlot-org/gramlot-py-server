@@ -1,41 +1,74 @@
-"""Verified collection resources shared by Python hosting integrations."""
+"""Collection inventories shared by hosts of the same installed build."""
 
-from importlib.resources.abc import Traversable
-from io import BytesIO, TextIOWrapper
+import asyncio
 import json
+from dataclasses import dataclass
+from importlib.resources.abc import Traversable
+from pathlib import Path
+from threading import Lock
+from types import MappingProxyType
 from urllib.parse import quote
+from weakref import WeakValueDictionary
+from zipfile import Path as ZipPath
+
 from gramlot.collection import collection_graph, _path
 from gramlot.server import GramlotFileServer
 
 
-class _Resource(Traversable):
-    """An immutable verified file snapshot, independent of package storage type."""
+@dataclass(frozen=True)
+class _Inventory:
+    assets: MappingProxyType
+    namespaces: tuple
 
-    def __init__(self, name, content):
-        self._name, self._content = name, content
 
-    @property
-    def name(self):
-        return self._name
+_inventories = WeakValueDictionary()
+_inventory_lock = Lock()
+_BLOCK_SIZE = 64 * 1024
 
-    def is_file(self):
-        return True
 
-    def is_dir(self):
-        return False
+def _inventory(collection):
+    """Keep package paths, never the bytes or an application's URL prefix."""
+    with _inventory_lock:
+        current = _inventories.get(collection)
+        if current is None:
+            commands = json.loads(collection.resource(collection.commands).read_bytes())
+            assets = {}
+            for path in collection.files:
+                if path.startswith("assets/"):
+                    source = collection.resource(path)
+                    assets[path] = source.resolve(strict=True) if isinstance(source, Path) else source
+            current = _Inventory(MappingProxyType(assets), tuple(commands["groups"]))
+            _inventories[collection] = current
+        return current
 
-    def iterdir(self):
-        raise NotADirectoryError(self.name)
 
-    def joinpath(self, *descendants):
-        raise NotADirectoryError(self.name)
+@dataclass(frozen=True)
+class _Asset:
+    source: Traversable
+    head: bool
 
-    def open(self, mode="r", *args, **kwargs):
-        if mode == "rb":
-            return BytesIO(self._content)
-        if mode == "r":
-            return TextIOWrapper(BytesIO(self._content), *args, **kwargs)
-        raise ValueError("Collection resources are read-only")
+    def length(self):
+        if isinstance(self.source, Path):
+            # A package replaced by a symlink after registration must not expose another file.
+            if self.source.resolve(strict=True) != self.source:
+                raise FileNotFoundError(self.source)
+            return self.source.stat().st_size
+        if isinstance(self.source, ZipPath):
+            return self.source.root.getinfo(self.source.at).file_size
+        # The Traversable protocol does not require file size metadata.
+        return None
+
+    def chunks(self):
+        if not self.head:
+            with self.source.open("rb") as stream:
+                while block := stream.read(_BLOCK_SIZE):
+                    yield block
+
+    async def async_chunks(self):
+        if not self.head:
+            with await asyncio.to_thread(self.source.open, "rb") as stream:
+                while block := await asyncio.to_thread(stream.read, _BLOCK_SIZE):
+                    yield block
 
 
 class GramlotCollectionResources:
@@ -49,7 +82,7 @@ class GramlotCollectionResources:
             raise ValueError("Collection base_url must be root-relative without a trailing slash")
         self.base_url = base_url
         self._collections = {}
-        self._content = {}
+        self._inventories = {}
         self._registered = False
 
     def register(self, collections):
@@ -63,22 +96,22 @@ class GramlotCollectionResources:
                 raise ValueError("Collection registry is fixed; restart to change it")
             return
         namespaces = set()
-        verified = {}
+        inventories = {}
         for collection in ordered:
-            content = collection.verify()
-            verified[collection.name] = content
-            for namespace in json.loads(content[collection.commands])["groups"]:
+            inventory = _inventory(collection)
+            inventories[collection.name] = inventory
+            for namespace in inventory.namespaces:
                 if namespace in namespaces:
                     raise ValueError(f"Duplicate command namespace: {namespace}")
                 namespaces.add(namespace)
-        self._content = verified
+        self._inventories = inventories
         self._collections = incoming
         self._registered = True
 
     def url(self, collection, path):
         if self._collections.get(collection.name) != collection:
             raise ValueError(f"Unregistered collection: {collection.name}; restart the server")
-        if self.asset(collection.name, collection.build_id, path) is None:
+        if path not in self._inventories[collection.name].assets:
             raise ValueError(f"Invalid collection browser resource: {collection.name}/{path}")
         return (
             f"{self.base_url}/{quote(collection.name, safe='')}/{collection.build_id[7:]}/"
@@ -93,9 +126,7 @@ class GramlotCollectionResources:
             _path(path)
         except (ValueError, TypeError):
             return None
-        if not path.startswith("assets/") or path not in collection.files:
-            return None
-        return _Resource(path.rsplit("/", 1)[-1], self._content[name][path])
+        return self._inventories[name].assets.get(path)
 
 
 class _CollectionFileServer(GramlotFileServer):

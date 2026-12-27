@@ -124,9 +124,14 @@ class _AsgiUploadAdapter(base.Adapter):
         headers = {
             "content-type": reply.content_type,
             # A 304 carries no Content-Length: there it would state the size of the file.
-            **({} if reply.status == 304 else {"content-length": str(len(reply.body))}),
+            **({} if reply.status == 304 or reply.asset is not None else {"content-length": str(len(reply.body))}),
             **{name.lower(): value for name, value in reply.headers},
         }
         headers = [(name.encode("latin-1"), value.encode("latin-1")) for name, value in headers.items()]
         await send({"type": "http.response.start", "status": reply.status, "headers": headers})
+        if reply.asset is not None:
+            from contextlib import aclosing
+            async with aclosing(reply.asset.async_chunks()) as blocks:
+                async for block in blocks:
+                    await send({"type": "http.response.body", "body": block, "more_body": True})
         await send({"type": "http.response.body", "body": reply.body})

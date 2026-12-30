@@ -178,13 +178,13 @@ class VirtualSelectionStore(_GroupControls, PageStore):
         self._total_context = None
         root.dataController(func='selection_totals', subscribe_selection_totals=True)
 
-    def selection_totals(self, node, request, revision, plan, _subscription_metadata=None):
-        from .selection_totals import totals_projection
+    def selection_totals(self, node, request, revision, plan, _subscription_metadata=None, subtotal=None, start=None, count=None):
+        from .selection_totals import totals_projection, closing_totals
         response = dict(request=request)
         try:
             if self._total_context is None or revision != self._revision:
                 raise ValueError('Selection changed')
-            fields, where, params = self._total_context
+            fields, where, params, dimensions, order = self._total_context
             columns, literals = totals_projection(plan, fields)
             if literals.keys() & params.keys():
                 raise ValueError('Conflicting parameters')
@@ -192,6 +192,9 @@ class VirtualSelectionStore(_GroupControls, PageStore):
                 cached = db.table(self.table).cached(self._owner + ':rows')
                 query = cached.query(columns=columns, where=where, sqlparams={**params, **literals})
                 record = query.fetch(row_factory=dict)[0]
+                if subtotal is not None:
+                    response['subtotals'] = closing_totals(cached, plan, fields, dimensions, order, where, params,
+                                                           subtotal, start, count, self._detail_total)
                 response['values'] = [record['grid_sum_'+str(i)] for i in range(len(record))]
         except Exception:
             logging.getLogger(__name__).exception('Selection totals failed')
@@ -466,7 +469,9 @@ class VirtualSelectionStore(_GroupControls, PageStore):
         if self._column_specs:
             aliases = {k: self._cached_field(k) for k in (*self.fields, *extra)
                        if self._column_types.get(k) in ('N', 'R', 'L', 'I', 'F')}
-            self._total_context = (aliases, where, dict(params or {}))
+            dimensions = {k: self._cached_field(self.display_fields.get(k, k)) for k in (*self.fields, *extra)
+                          if k not in aliases}
+            self._total_context = (aliases, where, dict(params or {}), dimensions, ', '.join(order) or None)
         return Bag(dict(rows=rows, window=dict(start=start, total=self._detail_total, sum_columns=bool(self._column_specs),
                         revision=self._revision, sortedBy=criteria)))
 

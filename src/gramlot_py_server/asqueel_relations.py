@@ -130,9 +130,13 @@ class AsqueelRelations:
                               column_kind=_COLUMN_KINDS[column.tag], root_table_caption=_display_caption(root_table.name_long),
                               badge=column.dtype)
             result.set_item(column.name, None, _attributes=attributes)
-        if many:
-            for item in result.get_nodes():
+        for item in result.get_nodes():
+            if many:
                 item.attr['many_path'] = '.'.join(many)
+            elif item.attr['node_kind'] == 'column':
+                item.attr['fieldcellattr'] = dict(name=item.attr['caption'], dtype=item.attr['dtype'],
+                                                  **{key: item.attr[key] for key in ('format', 'width')
+                                                     if isinstance(item.attr.get(key), str)})
         groups = _group_names(current_table)
         grouped = Bag()
         for node in sorted(result.get_nodes(), key=lambda item: (item.attr.get('group') or '').split('.')):

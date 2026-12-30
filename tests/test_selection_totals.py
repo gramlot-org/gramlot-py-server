@@ -13,7 +13,7 @@ def test_totals_use_authorized_aliases_and_bound_literals():
     plan = [dict(kind='binary', operator='/', left=dict(kind='name', value='amount'),
                  right=dict(kind='number', value='2.5'))]
     sql, params = totals_projection(json.dumps(plan), {'amount': 'line_total'})
-    assert sql == 'SUM(((1.0 * $line_total) / NULLIF(:grid_literal_0, 0))) AS grid_sum_0'
+    assert sql == 'SUM(((1.0 * $line_total) / NULLIF(CAST(:grid_literal_0 AS NUMERIC), 0))) AS grid_sum_0'
     assert params == {'grid_literal_0': Decimal('2.5')}
 
 

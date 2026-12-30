@@ -96,6 +96,9 @@ def test_asqueel_levels_are_lazy_and_restricted():
         assert root.get_node('contact.email').attr['caption'] == 'Email'
         assert root.get_node('contact.email').attr['fieldpath'] == 'email'
         assert root.get_node('contact.email').attr['badge'] == 'T'
+        cell = root.get_node('contact.email').attr['fieldcellattr']
+        assert cell['name'] == 'Email' and cell['dtype'] == 'T'
+        assert cell.keys() <= {'name', 'dtype', 'format', 'width'}
         assert root.get_node('upper_email').attr['column_kind'] == 'formula'
         assert root.get_node('upper_email').attr['dtype'] == 'T'
         assert root.get_node('upper_email').attr['caption'] == 'Upper email'
